@@ -1,10 +1,12 @@
 # <img src="docs/icon.svg" width="40" height="40" align="absmiddle" alt=""> Joyride
 
-An experimental port of OpenAI's Skydive to Android. **[Install Here](https://github.com/fundotinc/joyride/releases/latest)**
+An Android phone agent that works with **your own API key** from any OpenAI-compatible provider. **[Install Here](https://github.com/fundotinc/joyride/releases/latest)**
 
-Joyride requires access to OpenAI’s Skydive, which is currently available to **ChatGPT Pro** users in supported regions outside the EU, Switzerland and the UK. See the [OpenAI announcement](https://openai.com/index/meet-skydive/) for full eligibility criteria.
+No ChatGPT subscription is required. Add a key from Google Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, a local Ollama/LM Studio server or any other `/v1/chat/completions` endpoint. Add several and Joyride falls back automatically when one hits a rate limit, runs out of quota or goes down. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
-The same APK works on 32-bit and 64-bit ARM phones running **Android 13 or later**.
+The original voice mode, a port of OpenAI's Skydive, is still available as an option for **ChatGPT Pro** users in [supported regions](https://openai.com/index/meet-skydive/).
+
+The same APK works on ARM phones and x86_64 emulators running **Android 13 or later**.
 
 [![Discord](https://img.shields.io/discord/1544483755685585028?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/qYBbGmwBhr)
 
@@ -15,9 +17,11 @@ https://github.com/user-attachments/assets/b813320c-8d24-4f45-96f4-c1636f3f0c61
 ## How to use
 
 1. Unpack the Joyride package.
-2. Sign in with ChatGPT.
+2. Tap **Add API keys**, pick a provider, paste your key and save. Add more providers for fallback and order them with **Up/Down**. (Or tap **Sign in with ChatGPT Pro instead** for the original voice mode.)
 3. Tap **Enable app access**, then turn on [**Joyride Controls**](docs/controls.jpg) in Android’s Accessibility settings.
-4. Tap **Start**.
+4. Tap **Start**, type or speak what you want done, and tap **Start** again.
+
+While a task runs, a status pill shows what Joyride is doing. Tap it, the notification's **Stop** action, or Joyride's **Stop** button to end the task. Manage keys any time from **••• → AI providers & fallback**.
 
 On Samsung Galaxy, go to **Accessibility → Installed apps → Joyride Controls** and turn on the top switch.
 
@@ -25,7 +29,7 @@ To launch from Quick Settings, open the **•••** menu, choose **Add to Quic
 
 To add a home screen widget, open the **•••** menu and choose [**Add Widget to Home**](docs/widget.png). Tap Joy in the widget to start a session. The widget stays empty until the session ends and Joy returns.
 
-During a session, Joyride shares your screen and microphone audio with OpenAI. Return to Joyride and tap **Stop** to end sharing. Sessions end automatically after 10 minutes.
+In API mode, each step sends a screenshot and the on-screen text to the provider you configured, and nothing else. Password fields are never read or typed, and permission and install screens are off-limits. In ChatGPT mode, Joyride shares your screen and microphone audio with OpenAI. Return to Joyride and tap **Stop** to end sharing. Sessions end automatically after 10 minutes.
 
 Choose **••• → Mute microphone** in Joyride while connecting or during a call. Screen sharing and remote control continue. Choose **Unmute microphone** in the same menu to speak again.
 
@@ -43,6 +47,21 @@ node --test tests/*.test.mjs
 ```
 
 The [device benchmark](docs/benchmark.md) runs locally without a ChatGPT account.
+
+### Test API mode on an emulator
+
+Debug builds include `x86_64` libraries and a test hook for seeding providers over adb:
+
+```sh
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell settings put secure enabled_accessibility_services inc.fun.joyride.debug/inc.fun.joyride.skydive.SkydiveWindows
+adb shell settings put secure accessibility_enabled 1
+adb shell am broadcast -n inc.fun.joyride.debug/inc.fun.joyride.agent.DebugProviders \
+  --es json '[{"id":"g","preset":"gemini","label":"Gemini","baseUrl":"https://generativelanguage.googleapis.com/v1beta/openai","apiKeys":["YOUR_KEY"],"models":["gemini-3.8-flash"]}]' \
+  --es task "Open Settings and show Display settings"
+```
+
+`http://10.0.2.2:PORT/v1` reaches a server on your computer, e.g. Ollama.
 
 ## Release
 

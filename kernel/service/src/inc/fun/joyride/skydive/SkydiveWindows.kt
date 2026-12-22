@@ -29,6 +29,7 @@ class SkydiveWindows : AccessibilityService() {
         binding = null
         instance = null
         SkydiveForeground.active?.end()
+        inc.`fun`.joyride.agent.AgentService.stop(this)
         MainActivity.update()
         return super.onUnbind(intent)
     }

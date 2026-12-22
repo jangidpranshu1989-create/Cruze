@@ -1,1 +1,1 @@
-Control your Android phone by voice with ChatGPT
+Phone agent for Android with your own AI API keys

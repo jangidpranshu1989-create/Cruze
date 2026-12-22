@@ -5,14 +5,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <queries>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService"/></intent>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
         <intent><action android:name="android.intent.action.ALL_APPS"/></intent>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
     <application android:label="@string/app_name" android:theme="@style/App"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
-        android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false">
+        android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:networkSecurityConfig="@xml/network_security">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -34,6 +39,13 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
             </intent-filter>
+        </service>
+        <activity android:name=".agent.ProvidersActivity" android:exported="false"
+            android:label="@string/ai_providers" android:windowSoftInputMode="adjustResize"/>
+        <service android:name=".agent.AgentService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs a phone task the user requested, using the AI provider they configured."/>
         </service>
         <service android:name=".SignInService" android:exported="false"
             android:foregroundServiceType="shortService"/>

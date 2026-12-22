@@ -3,7 +3,9 @@ package inc.`fun`.joyride
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.service.quicksettings.TileServiceCompat
+import inc.`fun`.joyride.agent.AgentService
 import inc.`fun`.joyride.skydive.SkydiveForeground
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
@@ -14,9 +16,8 @@ class StartTile : TileService() {
 
     override fun onStartListening() {
         scope.launch {
-            SkydiveForeground.session.collect { session ->
-                showSession(session != null)
-            }
+            combine(SkydiveForeground.session, AgentService.running) { session, agent -> session != null || agent }
+                .collect { showSession(it) }
         }
     }
 
@@ -40,6 +41,7 @@ class StartTile : TileService() {
         val session = SkydiveForeground.active
         when {
             session != null -> session.end()
+            AgentService.isRunning -> AgentService.stop(this)
             // A timeout can end sharing just before the user's stop tap arrives.
             qsTile?.state == Tile.STATE_ACTIVE -> showSession(false)
             isLocked -> unlockAndRun { launch() }

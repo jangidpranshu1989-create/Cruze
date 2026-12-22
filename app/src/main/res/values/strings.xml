@@ -32,7 +32,7 @@
     <string name="access">During a session, Joyride reads the focused window, taps, swipes and edits text on your behalf. Screen sharing starts separately. Return to Joyride and tap Stop to end control.</string>
     <string name="meet_joy">Open the foil pouch to meet Joy</string>
     <string name="greeting">"Hi, I'm Joy."</string>
-    <string name="sharing_notice">While in use, Joyride shares microphone and screen input with ChatGPT.</string>
+    <string name="sharing_notice">While in use, Joyride shares screen content with the AI provider you choose.</string>
     <string name="enable_controls">Turn on %1$s to let Joy use any apps you have installed.</string>
     <string name="access_help_title">Did Android block Joyride?</string>
     <string name="access_help">In App info, tap ⋮ and choose\n<b>Allow restricted settings</b>.</string>
@@ -49,4 +49,20 @@
     <string name="return_to_finish">Return to Joyride to finish signing in. You can close this tab.</string>
     <string name="login_cancelled">Sign-in didn’t complete. Return to Joyride to try again.</string>
     <string name="pill_timeout">Max session length hit</string>
+    <string name="chatgpt_instead">Sign in with ChatGPT Pro instead</string>
+    <string name="byok_title">Bring your own AI</string>
+    <string name="byok_body">Add an API key from Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI or any OpenAI-compatible server. Add more than one and Joyride switches automatically when a provider hits its limit.</string>
+    <string name="add_api_keys">Add API keys</string>
+    <string name="ai_providers">AI providers &amp; fallback</string>
+    <string name="use_chatgpt">Use ChatGPT Skydive instead</string>
+    <string name="use_api">Use my API keys instead</string>
+    <string name="using_chatgpt">Using ChatGPT Skydive.</string>
+    <string name="using_api">Using your API keys.</string>
+    <string name="stop_task">Stop task</string>
+    <string name="task_title">What should I do?</string>
+    <string name="task_hint">e.g. Turn on dark mode in Settings</string>
+    <string name="task_start">Start</string>
+    <string name="task_speak">Speak</string>
+    <string name="speech_unavailable">Speech input isn’t available. Type your request instead.</string>
+    <string name="task_running">Working on it…</string>
 </resources>

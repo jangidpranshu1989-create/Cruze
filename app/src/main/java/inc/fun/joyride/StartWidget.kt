@@ -56,7 +56,7 @@ class StartWidget : AppWidgetProvider() {
             return PendingIntentActivityWrapper(context, 0, start, 0, /* isMutable = */ false)
         }
 
-        internal fun views(context: Context, live: Boolean = SkydiveForeground.active != null): RemoteViews {
+        internal fun views(context: Context, live: Boolean = SkydiveForeground.active != null || inc.`fun`.joyride.agent.AgentService.isRunning): RemoteViews {
             val tap = if (live) null else startIntent(context)
             return RemoteViews(context.packageName, R.layout.start_widget).apply {
                 // The launcher can reuse the same view. Hide the whole button and clear its action.
