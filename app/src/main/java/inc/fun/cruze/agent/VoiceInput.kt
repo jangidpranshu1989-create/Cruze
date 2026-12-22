@@ -259,7 +259,7 @@ class VoiceInput(private val context: Context, private val store: ProviderStore,
         private const val MIN_RMS = 350.0
         private const val START_MS = 120
         const val WAIT_MS = 8_000
-        private const val END_SILENCE_MS = 900
+        private const val END_SILENCE_MS = 650
         const val MAX_TURN_MS = 15_000
         private val EMPTY = ByteArray(0)
         private const val GEMINI_PROMPT = "Transcribe this voice command exactly as spoken, in the language spoken " +

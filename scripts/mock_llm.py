@@ -61,7 +61,8 @@ class H(BaseHTTPRequestHandler):
         app = re.search(r"App: (.*)", text)
         app = app.group(1) if app else ""
         LOG.write(f"{port} POST model={req.get('model')} tools={'tools' in req} json={'response_format' in req} "
-                  f"image={has_image} app={app} chars={len(text)} conn={self.headers.get('Connection')}\n")
+                  f"image={has_image} mime={(user[1]['image_url']['url'][5:15] if has_image else '-')} "
+                  f"max_tokens={req.get('max_tokens')} temp={req.get('temperature')} app={app} chars={len(text)} conn={self.headers.get('Connection')}\n")
         if 'Say OK' in text:
             return self.send(200, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
         if port == 8001:
@@ -69,7 +70,11 @@ class H(BaseHTTPRequestHandler):
         if port == 8003:
             return self.send(429, {"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}})
         if "Settings" not in app:
-            return self.send(200, reply_json({"thought": "Open Settings", "action": "open_app", "text": "Settings"}))
+            # One look, whole plan: open the app, tap a label on a screen not seen yet, finish.
+            return self.send(200, reply_json({"actions": [
+                {"action": "open_app", "text": "Settings"},
+                {"action": "tap", "label": "Display"},
+                {"action": "done", "text": "Opened Display settings (planned in one call)."}]}))
         node = find_display(text)
         if node and "tap " not in text:
             return self.send(200, reply_json({"thought": "Open Display", "action": "tap", "node_id": node, "x": 0, "y": 0, "text": ""}))

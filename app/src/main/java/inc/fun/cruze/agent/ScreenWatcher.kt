@@ -79,8 +79,8 @@ class ScreenWatcher(private val ax: AccessibilityService, private val clock: () 
     companion object {
         const val WATCHED = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        const val QUIET_MS = 250L
-        const val FIRST_EVENT_MS = 1200L
-        const val MAX_MS = 3000L
+        const val QUIET_MS = 150L
+        const val FIRST_EVENT_MS = 600L
+        const val MAX_MS = 2000L
     }
 }

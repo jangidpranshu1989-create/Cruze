@@ -83,7 +83,15 @@ data class LlmReply(val tool: String?, val arguments: JSONObject?, val text: Str
 /** Per-request capability switches. The router downgrades them when a route rejects a feature. */
 data class Capabilities(val vision: Boolean, val tools: Boolean, val json: Boolean = false)
 
-data class ChatPrompt(val system: String, val userText: String, val imageJpegBase64: String?, val toolSchema: JSONArray = JSONArray()) {
+data class ChatPrompt(
+    val system: String,
+    val userText: String,
+    val imageJpegBase64: String?,
+    val toolSchema: JSONArray = JSONArray(),
+    val imageMime: String = "image/jpeg",
+    /** Caps the reply. 0 leaves it to the provider. Short replies come back faster. */
+    val maxTokens: Int = 0,
+) {
     /** Fast loop: no tool schemas (fewer tokens), strict JSON object reply instead. */
     val jsonOnly get() = toolSchema.length() == 0
 }
@@ -108,7 +116,7 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
         val user: Any = if (caps.vision && prompt.imageJpegBase64 != null) JSONArray()
             .put(JSONObject().put("type", "text").put("text", prompt.userText))
             .put(JSONObject().put("type", "image_url").put("image_url",
-                JSONObject().put("url", "data:image/jpeg;base64," + prompt.imageJpegBase64)))
+                JSONObject().put("url", "data:" + prompt.imageMime + ";base64," + prompt.imageJpegBase64)))
         else prompt.userText
         val body = JSONObject().put("model", route.model).put("stream", false)
             .put("messages", JSONArray()
@@ -116,11 +124,66 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
                 .put(JSONObject().put("role", "user").put("content", user)))
         if (caps.tools && prompt.toolSchema.length() > 0) body.put("tools", prompt.toolSchema).put("tool_choice", "auto")
         else if (caps.json) body.put("response_format", JSONObject().put("type", "json_object"))
+        if (prompt.maxTokens > 0) speed(route, prompt).forEach { (k, v) -> body.put(k, v) }
         return body
     }
 
+    /**
+     * Speed switches for agent steps: a short reply, no sampling, and as little hidden
+     * "thinking" as the provider allows. Any switch a provider rejects is dropped for
+     * that route and never sent again.
+     */
+    private fun speed(route: Route, prompt: ChatPrompt): Map<String, Any> {
+        val out = linkedMapOf<String, Any>("temperature" to 0)
+        out[if (route.provider.preset == "openai") "max_completion_tokens" else "max_tokens"] = prompt.maxTokens
+        when (route.provider.preset) {
+            "groq" -> if (route.model.contains("qwen", true)) out["reasoning_effort"] = "none"
+                else if (route.model.contains("gpt-oss", true)) out["reasoning_effort"] = "low"
+            "gemini", "openai" -> out["reasoning_effort"] = "low"
+        }
+        val skip = stripped[route.id].orEmpty()
+        return out.filterKeys { it !in skip }
+    }
+
     fun complete(route: Route, prompt: ChatPrompt, caps: Capabilities): LlmReply {
-        val result = try {
+        repeat(3) {
+            val result = send(route, prompt, caps)
+            if (result.status in 400..422 && prompt.maxTokens > 0) {
+                val rejected = rejectedSwitches(route, prompt, result.body)
+                if (rejected.isNotEmpty()) {
+                    stripped.getOrPut(route.id) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.addAll(rejected)
+                    return@repeat
+                }
+            }
+            if (result.status !in 200..299) throw classify(result.status, result.body, result.headers, caps)
+            try {
+                return parse(result.body, caps).copy(route = route)
+            } catch (e: LlmFailure) {
+                // Hidden reasoning ate the whole token budget: retry without the cap.
+                val cap = if (route.provider.preset == "openai") "max_completion_tokens" else "max_tokens"
+                if (e.kind == FailureKind.INVALID_OUTPUT && prompt.maxTokens > 0 && result.body.contains("\"length\"") &&
+                    stripped[route.id]?.contains(cap) != true) {
+                    stripped.getOrPut(route.id) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(cap)
+                    return@repeat
+                }
+                throw e
+            }
+        }
+        throw LlmFailure(FailureKind.BAD_REQUEST, detail = "request rejected")
+    }
+
+    private fun rejectedSwitches(route: Route, prompt: ChatPrompt, body: String): Set<String> {
+        val sent = speed(route, prompt).keys
+        if (sent.isEmpty()) return emptySet()
+        val text = body.lowercase(Locale.ROOT)
+        val named = sent.filter { text.contains(it) }.toSet()
+        if (named.isNotEmpty()) return named
+        val generic = listOf("unsupported parameter", "unknown parameter", "unrecognized", "not supported", "invalid parameter")
+        return if (generic.any { text.contains(it) } && !text.contains("image") && !text.contains("tool")) sent else emptySet()
+    }
+
+    private fun send(route: Route, prompt: ChatPrompt, caps: Capabilities): HttpResult {
+        return try {
             transport.send("POST", route.provider.chatUrl, headers(route), body(route, prompt, caps).toString(), timeoutMs)
         } catch (e: SocketTimeoutException) {
             throw LlmFailure(FailureKind.NETWORK, detail = "timeout")
@@ -129,8 +192,6 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
         } catch (e: IOException) {
             throw LlmFailure(FailureKind.NETWORK, detail = e.javaClass.simpleName)
         }
-        if (result.status !in 200..299) throw classify(result.status, result.body, result.headers, caps)
-        return parse(result.body, caps).copy(route = route)
     }
 
     /** GET /models. Used by settings to let the user pick a live model ID. */
@@ -152,6 +213,9 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
     }
 
     companion object {
+        /** Speed switches each route rejected (route id → parameter names). */
+        val stripped = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+
         fun parse(text: String, caps: Capabilities): LlmReply {
             val json = runCatching { JSONObject(text) }.getOrNull()
                 ?: throw LlmFailure(FailureKind.INVALID_OUTPUT, detail = "not JSON")

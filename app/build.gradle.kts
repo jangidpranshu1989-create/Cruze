@@ -11,8 +11,8 @@ android {
         applicationId = "inc.fun.cruze"
         minSdk = 33
         targetSdk = 37
-        versionCode = 29
-        versionName = "0.1.28"
+        versionCode = 30
+        versionName = "0.1.29"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

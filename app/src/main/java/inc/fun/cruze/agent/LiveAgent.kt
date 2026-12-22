@@ -114,7 +114,7 @@ class LiveAgent(
             }
             Log.i("Cruze", "Live session ready on ${store.liveModel}")
             status("Gemini Live connected")
-            var obs = deviceLock.withLock { device.observe(DeviceControl.Vision.ALWAYS) }
+            var obs = deviceLock.withLock { device.observe(DeviceControl.Vision.ALWAYS, jpeg = true) }
             obs.jpegBase64?.let { send(GeminiLive.frame(it)) }
             send(GeminiLive.text(GeminiLive.taskPrompt(task, obs, history)))
             var lastFrame = SystemClock.uptimeMillis()
@@ -128,7 +128,7 @@ class LiveAgent(
                     val idle = SystemClock.uptimeMillis() - lastFrame > KEEPALIVE_MS
                     if (!changed && !idle) continue
                     sentAt = watcher.lastEventAt
-                    val o = runCatching { deviceLock.withLock { device.observe(DeviceControl.Vision.ALWAYS) } }.getOrNull() ?: continue
+                    val o = runCatching { deviceLock.withLock { device.observe(DeviceControl.Vision.ALWAYS, jpeg = true) } }.getOrNull() ?: continue
                     o.jpegBase64?.let { send(GeminiLive.frame(it)); lastFrame = SystemClock.uptimeMillis() }
                 }
             }

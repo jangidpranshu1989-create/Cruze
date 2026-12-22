@@ -20,10 +20,15 @@ class FallbackRouter(
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
     private val maxWaitMs: Long = 45_000,
     private val events: (String) -> Unit = {},
+    /**
+     * If the first route hasn't answered after this long, the next ready route is asked
+     * in parallel and whichever valid reply lands first wins. 0 turns hedging off.
+     */
+    private val hedgeMs: Long = 0,
 ) {
     private val routes = routes.distinctBy { it.id }
     /** Capability downgrades learnt this session (route id → caps). */
-    private val learned = mutableMapOf<String, Capabilities>()
+    private val learned = java.util.concurrent.ConcurrentHashMap<String, Capabilities>()
     private var lastRoute: String? = null
     @Volatile var cancelled = false
 
@@ -47,20 +52,48 @@ class FallbackRouter(
                 waited += wait
                 continue
             }
-            for (route in ready) {
+            var index = 0
+            while (index < ready.size) {
+                val route = ready[index++]
                 if (cancelled) break
                 if (health.blockedUntil(route, clock()) > clock()) continue
-                val result = attempt(route, prompt, validate)
+                val backup = if (hedgeMs > 0) ready.drop(index).firstOrNull { health.blockedUntil(it, clock()) <= clock() } else null
+                val result = if (backup == null) attempt(route, prompt, validate) else {
+                    val (reply, launched) = hedged(route, backup, prompt, validate)
+                    if (launched && reply == null) { index = ready.indexOf(backup) + 1; errors[backup.name] = health.lastError(backup) ?: "failed" }
+                    reply
+                }
                 if (result != null) {
-                    if (lastRoute != null && lastRoute != route.id) events("Using " + route.name)
-                    lastRoute = route.id
-                    health.success(route)
+                    val winner = result.route ?: route
+                    if (lastRoute != null && lastRoute != winner.id) events("Using " + winner.name)
+                    lastRoute = winner.id
+                    health.success(winner)
                     return result
                 }
                 errors[route.name] = health.lastError(route) ?: "failed"
             }
         }
         throw AllProvidersFailed("Stopped")
+    }
+
+    /** Runs [first]; if it is slow, races [second] against it. Returns the reply and whether [second] ran. */
+    private fun hedged(first: Route, second: Route, prompt: ChatPrompt, validate: (LlmReply) -> Boolean): Pair<LlmReply?, Boolean> {
+        val results = java.util.concurrent.LinkedBlockingQueue<Pair<Route, LlmReply?>>()
+        fun launch(route: Route) = pool.execute {
+            val reply = try { attempt(route, prompt, validate) } catch (e: Exception) { null }
+            results.put(route to reply?.let { if (it.route == null) it.copy(route = route) else it })
+        }
+        launch(first)
+        val early = results.poll(hedgeMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (early != null) return early.second to false
+        if (cancelled) return null to false
+        events(first.provider.label + " is slow, asking " + second.provider.label + " too")
+        launch(second)
+        repeat(2) {
+            val (_, reply) = results.take()
+            if (reply != null) return reply to true
+        }
+        return null to true
     }
 
     /** Tries one route, downgrading capabilities when the route rejects them. Returns null to move on. */
@@ -199,6 +232,10 @@ class FallbackRouter(
     }
 
     companion object {
+        private val pool = java.util.concurrent.Executors.newCachedThreadPool { r ->
+            Thread(r, "Cruze request").apply { isDaemon = true }
+        }
+
         fun human(ms: Long): String = when {
             ms < 60_000 -> "${(ms + 999) / 1000}s"
             ms < 3_600_000 -> "${(ms + 59_999) / 60_000}m"

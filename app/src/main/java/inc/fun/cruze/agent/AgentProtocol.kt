@@ -49,6 +49,7 @@ data class Observation(
     /** Size of the attached screenshot, 0 when none. */
     val imageWidth: Int = 0,
     val imageHeight: Int = 0,
+    val imageMime: String = "image/jpeg",
 ) {
     val tree get() = UiTreeParser.format(elements)
 }
@@ -78,33 +79,35 @@ sealed class AgentAction {
 
 data class Decision(val action: AgentAction, val thought: String)
 
+/** One look at the screen, several actions. [rest] are raw steps resolved just before they run. */
+data class Plan(val first: AgentAction, val rest: List<JSONObject>, val thought: String = "")
+
 object AgentProtocol {
     val keys = listOf("back", "home", "recents", "notifications", "quick_settings", "enter")
 
-    /** Strict single-JSON-object reply. One action per turn keeps every round trip small and fast. */
+    /** Most steps a single reply may plan ahead. */
+    const val PLAN_MAX = 4
+
+    /**
+     * Terse plan-ahead prompt. One look at the screen yields up to four actions, so a
+     * typical task needs one or two model calls instead of one per tap. No prose is
+     * allowed in the reply, which keeps output tokens (and latency) minimal.
+     */
     fun system(): String = """
-You are Cruze, an agent that operates an Android phone for the user, one action per turn.
-Each turn you get the task, your recent actions with results, the foreground app and a numbered list of
-on-screen UI nodes in the form [id] Role "label" at (x, y) {flags}. Coordinates are real screen pixels.
-A screenshot is attached only when the node list can't describe the screen (web views, games, images).
+You operate an Android phone. Input: task, recent actions, app, and UI nodes as [id] Role "label" at (x, y) {flags}.
+A screenshot with numbered boxes is attached only when nodes can't describe the screen.
 
-Reply with ONLY one JSON object, no prose, no markdown:
-{"thought":"short reason","action":"tap|long_press|type|swipe|scroll|back|home|enter|open_app|wait|done","node_id":1,"x":540,"y":1200,"text":""}
+Reply with ONLY JSON, no prose:
+{"actions":[{"action":"tap","node_id":3},{"action":"type","label":"Search","text":"Rahul","submit":true},{"action":"tap","label":"Rahul"}]}
 
-Fields:
-- node_id: id from the node list. Always prefer it; the node's center is tapped exactly.
-- x, y: screen pixels, only when no node fits (for example on a screenshot-only screen).
-- text: the text to type for "type"; the app name for "open_app"; the final answer for "done".
-- For "swipe" also give "x2","y2" (end point). For "scroll" give "direction": up|down|left|right.
-- For "type" set "submit": true to press Enter/Search/Send afterwards. It types into node_id, or the focused field.
-- "wait" pauses briefly for loading. "done" ends the task; put a short friendly answer in the user's language in text
-  and set "success": false if the task could not be completed.
-
-Rules:
-- Use open_app to launch apps instead of hunting for icons. Scroll to find things that are not listed.
-- Never type passwords, payment details or one-time codes. Never confirm purchases, payments, deletions or messages
-  to new recipients unless the task explicitly asks. If the user must decide, use done and ask.
-- If the last action did not change the screen, try something different.
+action: tap|long_press|type|swipe|scroll|back|home|enter|open_app|wait|done
+- First action: use node_id from the list (or x,y only if no node fits).
+- Plan up to 4 actions you are confident of. For actions on screens you have not seen yet, give "label":
+  the exact visible text you expect to tap/type into there. Stop the plan where you can't predict the screen.
+- type: "text", optional "submit":true. open_app: "text" = app name. scroll: "direction" up|down|left|right.
+  swipe: x,y,x2,y2. done: "text" = short answer in the user's language, "success":false if it failed. done must be last.
+- Use open_app to launch apps. Never type passwords, payment details or codes. Never confirm purchases,
+  payments or deletions unless the task says so. If the last action changed nothing, try something else.
 """.trim()
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject()
@@ -164,7 +167,7 @@ Rules:
                 .append(" to get screen x,y. Numbered boxes match node ids.\n")
         }
         sb.append("Nodes:\n").append(observation.tree).append('\n')
-        sb.append("Reply with the next action as one JSON object.")
+        sb.append("Reply with the JSON plan.")
         return sb.toString()
     }
 
@@ -187,6 +190,67 @@ Rules:
         val thought = a.optString("thought").ifBlank { a.optString("reason") }
         val action = toAction(name.lowercase(Locale.ROOT).trim(), a, observation) ?: return null
         return Decision(action, thought)
+    }
+
+    /**
+     * A plan of up to [PLAN_MAX] steps. Single-action replies (and tool calls) are a
+     * one-step plan. The first step is resolved against [observation]; later steps are
+     * resolved by [resolve] against the screen as it looks when their turn comes.
+     */
+    fun plan(reply: LlmReply, observation: Observation): Plan? {
+        val json = if (reply.tool == null) reply.text?.let { LlmClient.extractJson(it) } else null
+        val list = json?.optJSONArray("actions") ?: json?.optJSONArray("plan") ?: json?.optJSONArray("steps")
+        if (list == null || list.length() == 0) return decide(reply, observation)?.let { Plan(it.action, emptyList(), it.thought) }
+        val steps = (0 until minOf(list.length(), PLAN_MAX)).mapNotNull { list.optJSONObject(it) }
+        if (steps.isEmpty()) return null
+        val first = steps[0]
+        val firstAction = resolve(first, observation) ?: return null
+        val rest = steps.drop(1).map { step ->
+            // A node id is only meaningful on the screen it came from; carry its label along.
+            if (!step.has("label")) {
+                val id = step.int("node_id", "element", "id")
+                observation.elements.firstOrNull { it.id == id }?.text?.takeIf { it.isNotBlank() }?.let { step.put("label", it) }
+            }
+            step
+        }
+        return Plan(firstAction, rest, first.optString("thought"))
+    }
+
+    /** Turns one plan step into an action on the current screen, or null if its target isn't there. */
+    fun resolve(step: JSONObject, observation: Observation): AgentAction? {
+        val name = step.optString("action").ifBlank { step.optString("name").ifBlank { step.optString("tool") } }
+            .lowercase(Locale.ROOT).trim()
+        val label = step.optString("label").trim()
+        val args = JSONObject(step.toString())
+        if (label.isNotEmpty() && name in targeted) {
+            val wantsEdit = name in listOf("type", "type_text", "input_text", "set_text")
+            val match = find(observation, label, wantsEdit)
+            if (match != null) {
+                args.put("node_id", match.id); args.remove("x"); args.remove("y")
+            } else if (!wantsEdit || !observation.keyboardOpen) return null
+            else args.remove("node_id")
+        }
+        return toAction(name, args, observation)
+    }
+
+    private val targeted = setOf("tap", "click", "long_press", "longpress", "type", "type_text", "input_text", "set_text", "scroll")
+
+    /** Best on-screen node for a label: exact text first, then contains; actionable nodes win ties. */
+    fun find(observation: Observation, label: String, editable: Boolean = false): UiElement? {
+        val want = label.lowercase(Locale.ROOT)
+        fun score(e: UiElement): Int {
+            val text = e.text.lowercase(Locale.ROOT)
+            if (text.isEmpty()) return 0
+            val base = when {
+                text == want -> 100
+                text.startsWith(want) -> 70
+                text.contains(want) -> 50
+                want.contains(text) && text.length >= 3 -> 30
+                else -> return 0
+            }
+            return base + (if (editable && e.editable) 40 else 0) + (if (e.clickable || e.editable) 10 else 0)
+        }
+        return observation.elements.map { it to score(it) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first
     }
 
     private fun JSONObject.int(vararg names: String): Int? {

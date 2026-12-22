@@ -34,7 +34,7 @@ Each step runs observe → decide → act → wait for the screen to settle.
 
    Actions: `tap`, `long_press`, `type`, `swipe`, `scroll`, `back`, `home`, `enter`, `open_app`, `wait`, `done`. When `node_id` is valid Cruze taps that node's centre. Otherwise it falls back to `x`/`y`. Providers that reject `response_format` are retried without it, and Cruze remembers that.
 
-4. **Event-driven waits** (`ScreenWatcher.kt`). Instead of sleeping a fixed time after each action, Cruze listens for `TYPE_WINDOW_STATE_CHANGED` and `TYPE_WINDOW_CONTENT_CHANGED` and continues as soon as the screen has been quiet for 250 ms. It waits at most 1.2 s for the first event and 3 s overall. Content-change events are only subscribed to while a task runs.
+4. **Event-driven waits** (`ScreenWatcher.kt`). Instead of sleeping a fixed time after each action, Cruze listens for `TYPE_WINDOW_STATE_CHANGED` and `TYPE_WINDOW_CONTENT_CHANGED` and continues as soon as the screen has been quiet for 150 ms. It waits at most 0.6 s for the first event and 2 s overall. Content-change events are only subscribed to while a task runs.
 
 5. **Fallback.** On `429`, `401`/`403`, quota errors, `5xx` or a timeout (25 s per request), the same prompt for the same screen goes to the next route right away. See [PROVIDERS.md](PROVIDERS.md).
 
@@ -97,3 +97,12 @@ adb shell "am broadcast -p inc.fun.cruze.debug -a inc.fun.cruze.debug.PROVIDERS 
 ```
 
 The debug hook also accepts `--ez vision true` (Always Vision) and `--es liveModel NAME`. The phone must be unlocked.
+
+## Speed path (0.1.29)
+
+- **Screen recording.** With the user's consent Cruze records the whole screen through MediaProjection into a 512 px `ImageReader` (`ScreenStream.kt`). A frame is pulled only when a step needs vision. Without consent it falls back to accessibility screenshots.
+- **WebP + Set-of-Mark.** Vision frames are 512 px WebP at quality 50 with numbered boxes that match node ids. Gemini Live still receives JPEG.
+- **Plan ahead.** The model returns `{"actions":[...]}` with up to 4 steps. Step 1 uses a `node_id`; later steps carry a `label`, which is matched on a fresh node list (exact, prefix, then contains; editable/clickable win ties). If a label isn't found after two short settles, the plan stops and the new screen goes to the model.
+- **Minimal output.** `max_tokens` 320 (`max_completion_tokens` on OpenAI), `temperature` 0 and low or no `reasoning_effort` where supported. A switch a provider rejects with a 4xx is dropped for that route and never sent again.
+- **Hedged requests.** If the first route hasn't answered in 1.2 s, the next ready route is asked in parallel and the first valid reply wins.
+- **No overlay text.** Only the touch cursor is drawn. Status goes to the notification and the app; results are spoken.

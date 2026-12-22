@@ -25,7 +25,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import inc.`fun`.cruze.skydive.SkydiveEditor
 import inc.`fun`.cruze.skydive.SkydiveWindows
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -54,7 +56,8 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
 
     enum class Vision { NEVER, AUTO, ALWAYS }
 
-    suspend fun observe(withScreenshot: Vision): Observation {
+    /** Gemini Live wants JPEG frames; the fast loop sends smaller WebP. */
+    suspend fun observe(withScreenshot: Vision, jpeg: Boolean = false): Observation {
         checkAllowed()
         val windows = ax.windows.filter { it.displayId == Display.DEFAULT_DISPLAY }
         val focused = windows.firstOrNull { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -85,16 +88,45 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
             // Text-first: only pay for an image when the tree can't describe the screen.
             Vision.AUTO -> UiTreeParser.actionable(elements) == 0
         }
-        val image = if (vision) screenshot(elements) else null
+        val image = if (vision) screenshot(elements, jpeg) else null
         return Observation(pkg, label, screen.width(), screen.height(), elements, image, keyboard,
+            imageMime = if (jpeg) "image/jpeg" else "image/webp",
             imageWidth = if (image != null) toShot(screen.width()) else 0, imageHeight = if (image != null) toShot(screen.height()) else 0)
             .also { lastObservation = it }
     }
 
-    private suspend fun screenshot(elements: List<UiElement>): String? {
+    private suspend fun screenshot(elements: List<UiElement>, jpeg: Boolean): String? {
         hideOverlay(true)
+        val streamed = recorded()
+        val bitmap = streamed ?: accessibilityShot()
+        hideOverlay(false)
+        bitmap ?: return null
+        val w = toShot(screen.width()).coerceAtLeast(1)
+        val h = toShot(screen.height()).coerceAtLeast(1)
+        // Always draw marks on a private copy: the recording keeps its own cached frame.
+        val sized = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val scaled = if (sized !== bitmap && sized.isMutable) sized else sized.copy(Bitmap.Config.ARGB_8888, true)
+        if (sized !== scaled && sized !== bitmap) sized.recycle()
+        if (streamed == null) bitmap.recycle()
+        mark(scaled, elements)
+        val out = ByteArrayOutputStream()
+        // 512 px WebP at quality 50 is usually 15-30 KB: uploads in well under 100 ms.
+        if (jpeg) scaled.compress(Bitmap.CompressFormat.JPEG, SHOT_QUALITY, out)
+        else scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, WEBP_QUALITY, out)
+        scaled.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    /** A frame from the screen recording, after one frame for Cruze's cursor to disappear. */
+    private suspend fun recorded(): Bitmap? {
+        val stream = ScreenStream.current?.takeIf { it.alive } ?: return null
+        delay(FRAME_MS)
+        return withContext(Dispatchers.Default) { stream.frame() }
+    }
+
+    private suspend fun accessibilityShot(): Bitmap? {
         delay(60)
-        val bitmap = suspendCancellableCoroutine<Bitmap?> { cont ->
+        return suspendCancellableCoroutine<Bitmap?> { cont ->
             try {
                 ax.takeScreenshot(Display.DEFAULT_DISPLAY, ax.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
@@ -115,17 +147,6 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
                 if (cont.isActive) cont.resume(null)
             }
         }
-        hideOverlay(false)
-        bitmap ?: return null
-        val w = toShot(bitmap.width).coerceAtLeast(1)
-        val h = toShot(bitmap.height).coerceAtLeast(1)
-        val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true).let { if (it.isMutable) it else it.copy(Bitmap.Config.ARGB_8888, true) }
-        if (scaled !== bitmap) bitmap.recycle()
-        mark(scaled, elements)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, SHOT_QUALITY, out)
-        scaled.recycle()
-        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     /** Set-of-marks: number each actionable element so vision models can answer with an id. */
@@ -319,7 +340,9 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
     }
 
     companion object {
-        private const val POINTER_TRAVEL_MS = 260L
+        private const val POINTER_TRAVEL_MS = 140L
+        private const val FRAME_MS = 34L
+        private const val WEBP_QUALITY = 50
         /** Max screenshot width and JPEG quality: small enough for fast uploads, sharp enough to read. */
         const val SHOT_WIDTH = 512
         const val SHOT_QUALITY = 60

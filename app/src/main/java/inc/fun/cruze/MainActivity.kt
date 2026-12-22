@@ -544,12 +544,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /** API mode talks through Cruze's own hands-free voice loop; ChatGPT mode shares the screen. */
-    private fun voiceGranted() {
-        if (!useApi) return share()
+    /** Both modes share the whole screen first, exactly like the original Joyride. */
+    private fun voiceGranted() = share()
+
+    /** Starts the hands-free session; [projection] is null if screen recording was declined. */
+    private fun startApiSession(projection: Intent?) {
         pendingStart = false
         controlsWait.deadline = 0L
         message = ""
-        AgentService.startVoice(this)
+        AgentService.startVoice(this, projection)
         refresh()
     }
 
@@ -577,6 +580,8 @@ class MainActivity : ComponentActivity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (code != SCREEN || !pendingStart) return
+        // Your own API keys: recording is optional, Cruze falls back to accessibility screenshots.
+        if (useApi) return startApiSession(if (result == RESULT_OK) data else null)
         pendingStart = false
         if (result == RESULT_OK && data != null && login.signedIn && !live) {
             if (!connected) message = getString(R.string.controls_timeout)

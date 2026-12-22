@@ -15,7 +15,7 @@ import inc.`fun`.cruze.skydive.SkydiveEditor
  * node_id maps to an exact tap target.
  */
 object UiTreeParser {
-    const val MAX_NODES = 150
+    const val MAX_NODES = 90
     private const val MAX_DEPTH = 40
     private const val MAX_LABEL = 80
 

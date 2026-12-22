@@ -42,7 +42,10 @@ class AgentService : Service() {
         if (intent?.action == ACTION_STOP) { stop("Stopped."); return START_NOT_STICKY }
         val voice = intent?.getBooleanExtra(EXTRA_VOICE, false) == true
         val task = intent?.getStringExtra(EXTRA_TASK)?.trim().orEmpty()
-        startForegroundSafely(voice)
+        @Suppress("DEPRECATION")
+        val projection = intent?.getParcelableExtra<Intent>(EXTRA_PROJECTION)
+        startForegroundSafely(voice, projection != null)
+        if (projection != null && job?.isActive != true) ScreenStream.start(this, projection)
         if ((task.isEmpty() && !voice) || job?.isActive == true) {
             if (job?.isActive != true) stopSelf()
             return START_NOT_STICKY
@@ -54,15 +57,21 @@ class AgentService : Service() {
     }
 
     /** Adds the microphone type for voice sessions and Live mic; never fails the task over it. */
-    private fun startForegroundSafely(voice: Boolean) {
+    private fun startForegroundSafely(voice: Boolean, recording: Boolean = false) {
         val store = ProviderStore(this)
         val wantMic = (voice || (store.liveMode && store.liveMic)) &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         micForeground = false
+        // Screen recording, like the original Joyride: the projection needs its own service type.
+        val screen = if (recording) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         if (wantMic) try {
             startForeground(NOTIFICATION, notification(if (voice) "Listening…" else "Starting…"),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or screen)
             micForeground = true
+            return
+        } catch (e: Exception) { Log.i("Cruze", "Microphone unavailable in background: ${e.javaClass.simpleName}") }
+        if (screen != 0) try {
+            startForeground(NOTIFICATION, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or screen)
             return
         } catch (e: Exception) { Log.i("Cruze", "Microphone unavailable in background: ${e.javaClass.simpleName}") }
         startForeground(NOTIFICATION, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -84,7 +93,8 @@ class AgentService : Service() {
         ax.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
         screen.awaitSettle(since)
         overlays?.targetChanged(true)
-        overlays?.connected(voice)
+        // No greeting bubble or banners on screen: only the touch cursor is ever drawn.
+        overlays?.connected(false)
         return Rig(ax, store, device, screen)
     }
 
@@ -111,7 +121,7 @@ class AgentService : Service() {
         var quiet = 0
         var ending = "Cruze session ended"
         try {
-            delay(900)
+            delay(300)
             while (currentCoroutineContext().isActive && System.currentTimeMillis() - started < MAX_MS) {
                 status("Listening…")
                 val heard = voice.listen()
@@ -124,19 +134,17 @@ class AgentService : Service() {
                     }
                     is VoiceInput.Heard.Failed -> {
                         ending = heard.reason
-                        joy?.announce(heard.reason); say(heard.reason); break
+                        say(heard.reason); break
                     }
                     is VoiceInput.Heard.Text -> {
                         quiet = 0
                         val words = heard.text.trim()
                         Log.i("Cruze", "Heard (${heard.via}): $words")
                         if (isGoodbye(words)) { say("Okay, see you."); break }
-                        joy?.announce("\u201C$words\u201D")
                         val done = execute(words, rig, emptyList())
                         Log.i("Cruze", "Task done (success=${done.success}): ${done.message}")
                         lastResult.value = done.message
                         MainActivity.update(done.message)
-                        joy?.announce(done.message)
                         say(done.message)
                     }
                 }
@@ -228,7 +236,7 @@ class AgentService : Service() {
                                  screen: ScreenWatcher, previous: List<String>, started: Long): Done {
         Log.i("Cruze", "Mode 1: fast loop over ${routes.size} route(s)")
         val r = FallbackRouter(routes, LlmClient(timeoutMs = REQUEST_TIMEOUT_MS), ProviderStore.health(this),
-            events = { Log.i("Cruze", "Fallback: $it"); status(it, transient = true) })
+            events = { Log.i("Cruze", "Fallback: $it"); status(it, transient = true) }, hedgeMs = HEDGE_MS)
         router = r
         val history = ArrayDeque(previous.takeLast(HISTORY))
         val alwaysVision = store.alwaysVision
@@ -246,21 +254,21 @@ class AgentService : Service() {
             val t0 = SystemClock.uptimeMillis()
             val observation = withContext(Dispatchers.Default) { device.observe(mode) }
             val prompt = ChatPrompt(AgentProtocol.system(),
-                AgentProtocol.userPrompt(task, observation, history.toList(), step, MAX_STEPS, note), observation.jpegBase64)
+                AgentProtocol.userPrompt(task, observation, history.toList(), step, MAX_STEPS, note), observation.jpegBase64,
+                imageMime = observation.imageMime, maxTokens = MAX_REPLY_TOKENS)
             note = null
             status("Thinking…")
-            var decision: Decision? = null
+            var plan: Plan? = null
             val t1 = SystemClock.uptimeMillis()
             val reply = withContext(Dispatchers.IO) {
-                r.complete(prompt) { reply -> AgentProtocol.decide(reply, observation)?.also { decision = it } != null }
+                r.complete(prompt) { reply -> AgentProtocol.plan(reply, observation)?.also { plan = it } != null }
             }
             val t2 = SystemClock.uptimeMillis()
-            val d = decision ?: AgentProtocol.decide(reply, observation) ?: continue
-            Log.i("Cruze", "Step $step via ${reply.route?.name}: ${d.action.summary()} " +
+            val p = plan ?: AgentProtocol.plan(reply, observation) ?: continue
+            Log.i("Cruze", "Step $step via ${reply.route?.name}: ${p.first.summary()} +${p.rest.size} planned " +
                 "(nodes=${observation.elements.size} image=${observation.jpegBase64 != null} observe=${t1 - t0}ms llm=${t2 - t1}ms)")
-            if (d.action is AgentAction.Finish) return Done(d.action.message, d.action.success)
-            status(d.thought.ifBlank { d.action.summary() })
-            val signature = d.action.summary() + "@" + UiTreeParser.signature(observation.elements)
+            if (p.first is AgentAction.Finish) return Done(p.first.message, p.first.success)
+            val signature = p.first.summary() + "@" + UiTreeParser.signature(observation.elements)
             repeats = if (signature == lastSignature) repeats + 1 else 0
             lastSignature = signature
             if (repeats >= 2) {
@@ -268,13 +276,39 @@ class AgentService : Service() {
                 forceVision = true
             }
             if (repeats >= 5) return Done("I got stuck repeating the same step, so I stopped.", false)
-            val since = SystemClock.uptimeMillis()
-            val result = device.perform(d.action)
-            // Continue the moment the screen is quiet for 250 ms instead of sleeping a fixed time.
-            val changed = if (d.action is AgentAction.Wait) true else screen.awaitSettle(since)
-            history.addLast("${d.action.summary()} → $result" + if (!changed) " (screen unchanged)" else "")
-            while (history.size > HISTORY) history.removeFirst()
-            if (changed) forceVision = false
+            // Speculative execution: run the planned steps back to back, re-reading only the
+            // node tree (no model call) to find each target. Anything unexpected → re-plan.
+            var action: AgentAction = p.first
+            var index = 0
+            while (true) {
+                status(action.summary())
+                val since = SystemClock.uptimeMillis()
+                val result = device.perform(action)
+                val changed = if (action is AgentAction.Wait) true else screen.awaitSettle(since)
+                history.addLast("${action.summary()} → $result" + if (!changed) " (screen unchanged)" else "")
+                while (history.size > HISTORY) history.removeFirst()
+                if (changed) forceVision = false
+                Log.i("Cruze", "Acted ${action.summary()} in ${SystemClock.uptimeMillis() - since}ms")
+                if (index >= p.rest.size || result.startsWith("refused") || result.startsWith("no ")) break
+                val next = p.rest[index++]
+                var resolved: AgentAction? = null
+                // The next screen may still be loading (an app launch, a transition). Give it
+                // two short settles before deciding the plan went off track.
+                for (look in 0..2) {
+                    if (look > 0) screen.awaitSettle(SystemClock.uptimeMillis(), firstEventMs = 500, maxMs = 1500)
+                    val fresh = withContext(Dispatchers.Default) { device.observe(DeviceControl.Vision.NEVER) }
+                    resolved = AgentProtocol.resolve(next, fresh)
+                    if (resolved != null) break
+                }
+                if (resolved == null) {
+                    note = "Planned step \"" + next.optString("action") + " " + next.optString("label") +
+                        "\" didn't match this screen. Look again."
+                    Log.i("Cruze", "Plan stopped at step ${index + 1}: target not on screen")
+                    break
+                }
+                if (resolved is AgentAction.Finish) return Done(resolved.message, resolved.success)
+                action = resolved
+            }
         }
         return Done("I reached the step limit before finishing.", false)
     }
@@ -284,7 +318,7 @@ class AgentService : Service() {
             current.value = text
             getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION, notification(text))
             MainActivity.update(text)
-            if (transient) joy?.announce(text)
+            // Nothing is ever drawn over the user's screen except the touch cursor.
         }
     }
 
@@ -293,7 +327,6 @@ class AgentService : Service() {
         withContext(NonCancellable + Dispatchers.Main) {
             lastResult.value = message
             MainActivity.update(message)
-            joy?.announce(message)
             say(message)
             delay(if (success) 1500 else 3000)
             endSession(message.take(60))
@@ -304,7 +337,7 @@ class AgentService : Service() {
         Log.i("Cruze", "Session ended: $message")
         val overlays = joy
         joy = null
-        if (overlays != null && !runCatching { overlays.showEndPill(message) }.getOrDefault(false)) runCatching { overlays.close() }
+        if (overlays != null) runCatching { overlays.close() }
         cleanup()
     }
 
@@ -316,11 +349,12 @@ class AgentService : Service() {
         MainActivity.update(message)
         val overlays = joy
         joy = null
-        if (overlays != null && !runCatching { overlays.showEndPill("Cruze session ended") }.getOrDefault(false)) runCatching { overlays.close() }
+        if (overlays != null) runCatching { overlays.close() }
         cleanup()
     }
 
     private fun cleanup() {
+        ScreenStream.current?.close()
         running.value = false
         current.value = null
         StartWidget.refresh(this)
@@ -329,6 +363,7 @@ class AgentService : Service() {
     }
 
     override fun onDestroy() {
+        ScreenStream.current?.close()
         router?.cancelled = true
         watcher?.stop()
         joy?.let { runCatching { it.close() } }
@@ -359,6 +394,7 @@ class AgentService : Service() {
     companion object {
         const val EXTRA_TASK = "task"
         const val EXTRA_VOICE = "voice"
+        const val EXTRA_PROJECTION = "projection"
         const val ACTION_STOP = "inc.fun.cruze.agent.STOP"
         private const val CHANNEL = "agent"
         private const val NOTIFICATION = 7
@@ -369,6 +405,10 @@ class AgentService : Service() {
         private const val QUIET_TURNS = 2
         private const val REQUEST_TIMEOUT_MS = 25_000
         private const val HISTORY = 12
+        /** A four-step JSON plan fits easily; the cap stops slow rambling replies. */
+        private const val MAX_REPLY_TOKENS = 320
+        /** Ask a second provider in parallel if the first hasn't answered by then. */
+        private const val HEDGE_MS = 1_200L
 
         /** True when this task's foreground service may record audio (Live mic). */
         @Volatile var micForeground = false
@@ -383,8 +423,9 @@ class AgentService : Service() {
         }
 
         /** Hands-free session: listen, act, speak, repeat. */
-        fun startVoice(context: Context) {
-            context.startForegroundService(Intent(context, AgentService::class.java).putExtra(EXTRA_VOICE, true))
+        fun startVoice(context: Context, projection: Intent? = null) {
+            context.startForegroundService(Intent(context, AgentService::class.java).putExtra(EXTRA_VOICE, true)
+                .apply { if (projection != null) putExtra(EXTRA_PROJECTION, projection) })
         }
 
         fun stop(context: Context) {

@@ -27,11 +27,6 @@ Tell Cruze what you want done. It reads the screen, then taps, scrolls and types
   <img src="docs/screenshots/modes.png" width="23%" alt="Voice, speed and modes settings">
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/voice-session.png" width="94%" alt="Hands-free voice session: Let's ride, the spoken request, Cruze at work, the spoken result">
-  <br><sub>A hands-free session: Cruze greets you, hears "Open display settings", does it, and says what it did.</sub>
-</p>
-
 <details>
 <summary><b>Onboarding screens</b></summary>
 <p align="center">
@@ -67,13 +62,17 @@ Most phone agents only work with one paid subscription. Cruze works with **any O
 
 | | |
 | --- | --- |
-| **Hands-free voice** | Tap **Start** and just talk. No text box and no Google popup: Cruze listens in the background, shows your words on screen, does the task while its cursor moves and taps, says the result out loud, then listens for the next request |
+| **Hands-free voice** | Tap **Start** and just talk. No text box and no Google popup: Cruze listens in the background, does the task while its cursor moves and taps, says the result out loud, then listens for the next request |
+| **Whole-screen recording** | Like the original Joyride, Cruze asks once per session to share your entire screen. Frames come straight from a 512 px recording buffer in a few milliseconds, instead of slow, rate-limited screenshots |
+| **Nothing over your screen** | No captions, banners or bubbles are drawn over your apps. The only thing you see is the touch cursor. Status lives in the notification and the voice reply |
+| **Plan-ahead steps** | One look at the screen returns up to 4 actions (for example open WhatsApp → tap Search → type "Rahul" → tap the chat). Later steps are matched by label on the fresh element list, with no extra model call. A new screen is sent only when something unexpected appears |
+| **Hedged requests** | If your first provider hasn't answered in 1.2 s, the next one is asked in parallel and the first valid reply wins |
 | **Voice with your own key** | Speech is transcribed with Groq Whisper, OpenAI or Gemini audio using your key, with fallback to the next key and then to the phone's own speech service |
 | **Bring your own key** | Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, Ollama, LM Studio or any `/v1/chat/completions` endpoint |
 | **Smart auto-fallback** | On `429`, `401/403`, quota errors, `5xx` or timeouts, Cruze retries the same screen on the next provider, key or model |
-| **Fast loop (Mode 1)** | Sends a compact list of on-screen elements, like `[1] Button "Send" at (940, 2100)`, and gets back one strict JSON action per step |
-| **Text-first vision** | Sends a 512 px, 60 % JPEG only when the screen has no readable elements, or when **Always Vision** is on |
-| **Event-driven waits** | Listens for window changes and moves on after 250 ms of quiet instead of fixed sleeps |
+| **Fast loop (Mode 1)** | Sends a compact UI skeleton (up to 90 elements), like `[1] Button "Send" at (940, 2100)`, and gets back a strict JSON plan: no sentences, capped at 320 output tokens, temperature 0, minimal reasoning |
+| **Text-first vision** | Sends a 512 px WebP at quality 50 (usually under 30 KB) with numbered Set-of-Mark boxes, only when the screen has no readable elements or when **Always Vision** is on |
+| **Event-driven waits** | Listens for window changes and moves on after 150 ms of quiet instead of fixed sleeps |
 | **Gemini Live Mode (Mode 2)** | A real-time WebSocket session (`BidiGenerateContent`) that streams screen frames at 1–2 FPS plus optional mic audio. Gemini acts through function calls |
 | **Live → fast loop fallback** | If Live runs out of quota, the task continues in the fast loop with your other providers |
 | **Launch anywhere** | Start from the app, a home screen widget, Quick Settings or by voice |
@@ -92,8 +91,8 @@ Most phone agents only work with one paid subscription. Cruze works with **any O
 1. Open Cruze and tap **Add API keys**.
 2. Pick a provider, paste your key, choose a model and save. Add more providers for fallback and reorder them with **Up / Down**.
 3. Tap **Enable app access** and turn on **Cruze Controls** in Accessibility settings.
-4. Tap **Start**. Cruze goes to your home screen, the cursor says **"Let's ride!"**, and it starts listening.
-5. Just say what you want, for example *"Open Settings and turn on dark mode"*. Cruze shows your words, does the task, tells you what it did, and listens again.
+4. Tap **Start** and choose **Entire screen** when Android asks to share your screen. Cruze goes to your home screen and starts listening. If you decline, it still works with accessibility screenshots, just a little slower.
+5. Just say what you want, for example "Open Settings and turn on dark mode". Cruze does the task, tells you what it did, and listens again.
 
 The session ends when you say **"stop"** or **"bas"**, after two quiet turns, after 10 minutes, or when you tap **Stop** in the app or the notification. You can change providers any time from **••• → AI providers & fallback**.
 
@@ -101,10 +100,10 @@ The session ends when you say **"stop"** or **"bas"**, after two quiet turns, af
 
 | Step | What happens |
 | --- | --- |
-| Listen | Cruze records the mic itself and stops when you pause for about a second, so there's no popup |
+| Listen | Cruze records the mic itself and stops when you pause for about 0.65 s, so there's no popup |
 | Transcribe | Your Groq, OpenAI or Gemini key turns speech into text. If one fails (429, quota, error), the next key is tried, then the phone's own speech service |
 | Act | The text goes to the agent (fast loop or Gemini Live). The cursor flies to each tap so you can follow along |
-| Reply | The result is shown in a banner and spoken aloud, then Cruze listens for the next request |
+| Reply | The result is spoken aloud (and shown in the app and notification, never over your screen), then Cruze listens for the next request |
 
 **Free keys to get started**
 
@@ -144,17 +143,29 @@ flowchart LR
     R --> P1[Provider 1]
     R -. 429 / 5xx / timeout .-> P2[Provider 2]
     R -. still failing .-> P3[Provider 3]
-    P1 & P2 & P3 --> J[Strict JSON action]
+    R -. no reply in 1.2 s .-> P2
+    P1 & P2 & P3 --> J[Strict JSON plan<br/>up to 4 actions]
     J --> D[Tap / type / swipe<br/>via Accessibility]
-    D --> W[Wait for screen to settle<br/>250 ms debounce]
-    W --> O
+    D --> W[Wait for screen to settle<br/>150 ms debounce]
+    W --> M{Next planned step<br/>found on screen?}
+    M -- yes --> D
+    M -- no / plan done --> O
 ```
 
-**Mode 1 (fast loop).** `UiTreeParser` turns the accessibility tree into short numbered lines. The model replies with one action:
+**Mode 1 (fast loop).** `UiTreeParser` turns the accessibility tree into short numbered lines. The model replies with a plan of up to four actions. The first uses a `node_id` from the current screen; later ones name the `label` they expect to find on screens not seen yet:
 
 ```json
-{"thought": "Open Display settings", "action": "tap", "node_id": 8, "x": 540, "y": 1210, "text": ""}
+{"actions": [
+  {"action": "open_app", "text": "WhatsApp"},
+  {"action": "tap", "label": "Search"},
+  {"action": "type", "label": "Search", "text": "Rahul"},
+  {"action": "tap", "label": "Rahul"}
+]}
 ```
+
+Before each planned step Cruze re-reads the element list (no model call, a few milliseconds) and finds the label. If the label isn't there, for example because a popup appeared, the plan stops and the new screen is sent to the model.
+
+**Where the time goes.** A typical step is roughly 50–150 ms to read the screen, 250–900 ms for a fast provider such as Groq to reply, and 150–400 ms for the tap and the screen to settle. Planning means most tasks need one or two model calls in total. Real numbers depend on your network and provider; Cruze logs every step as `observe=…ms llm=…ms`.
 
 The supported actions are `tap`, `long_press`, `type`, `swipe`, `scroll`, `back`, `home`, `enter`, `open_app`, `wait` and `done`.
 
@@ -215,7 +226,8 @@ app/src/main/java/inc/fun/cruze/
 │   ├── AgentService.kt       # Voice session loop, task runs, stop handling
 │   ├── VoiceInput.kt         # Popup-free listening, Whisper/Gemini transcription, fallback
 │   ├── UiTreeParser.kt       # Accessibility tree → numbered element list
-│   ├── ScreenWatcher.kt      # 250 ms debounced screen-change waits
+│   ├── ScreenStream.kt       # whole-screen recording (MediaProjection, 512 px)
+│   ├── ScreenWatcher.kt      # 150 ms debounced screen-change waits
 │   ├── LlmClient.kt          # OpenAI-compatible client, strict JSON
 │   ├── FallbackRouter.kt     # Provider/key/model fallback and cooldowns
 │   ├── GeminiLive.kt         # BidiGenerateContent WebSocket client
