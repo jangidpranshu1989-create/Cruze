@@ -4,6 +4,7 @@ OpenAI-compatible REST (Mode 1, strict JSON replies):
   8001 "limited": always 429 rate limit      -> forces fallback
   8002 "good":    scripted agent that opens Settings, finds Display, then finishes
   8003 "quota":   429 insufficient_quota
+  /v1/audio/transcriptions: 8001 returns 429, 8002 returns "Open display settings" (voice tests)
 Gemini Live WebSocket (Mode 2, BidiGenerateContent):
   8004 "live":       setupComplete, then drives the phone with toolCall messages
   8005 "live-quota": closes with 1011 RESOURCE_EXHAUSTED right after setup
@@ -45,8 +46,15 @@ class H(BaseHTTPRequestHandler):
         self.send(200, {"object": "list", "data": [{"id": "mock-fast"}]})
 
     def do_POST(self):
-        n = int(self.headers.get('Content-Length', 0)); req = json.loads(self.rfile.read(n) or b'{}')
+        n = int(self.headers.get('Content-Length', 0)); raw = self.rfile.read(n)
         port = self.server.server_port
+        if self.path.endswith('/audio/transcriptions'):
+            model = re.search(rb'name="model"\r\n\r\n([^\r]+)', raw)
+            LOG.write(f"{port} POST transcribe model={model.group(1).decode() if model else '?'} bytes={n}\n")
+            if port == 8001:
+                return self.send(429, {"error": {"message": "Rate limit reached for audio", "type": "rate_limit"}}, {"Retry-After": "20"})
+            return self.send(200, {"text": "Open display settings"})
+        req = json.loads(raw or b'{}')
         user = req["messages"][1]["content"]
         has_image = isinstance(user, list)
         text = user if isinstance(user, str) else user[0]["text"]

@@ -33,7 +33,8 @@ import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /** Reads the screen and performs actions through the Cruze accessibility service. */
-class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: suspend (Boolean) -> Unit) {
+class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: suspend (Boolean) -> Unit,
+                    private val pointer: (suspend (Float, Float, Boolean, Long) -> Unit)? = null) {
     private val main = Handler(Looper.getMainLooper())
     private val screen: Rect = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
     /** The screenshot is this fraction of real pixels. Node and action coordinates are always real pixels. */
@@ -176,7 +177,18 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
     private fun path(x: Int, y: Int) = Path().apply { moveTo(toScreen(x).toFloat(), toScreen(y).toFloat()) }
 
     private suspend fun gesture(path: Path, durationMs: Long): Boolean {
-        hideOverlay(true)
+        // Joy's overlay never takes touches, so it stays visible and flies to the spot first.
+        val joy = pointer
+        if (joy != null) {
+            val start = FloatArray(2)
+            val measure = android.graphics.PathMeasure(path, false)
+            if (measure.length <= 0f || !measure.getPosTan(0f, start, null)) {
+                val b = android.graphics.RectF().also { path.computeBounds(it, true) }
+                start[0] = b.left; start[1] = b.top
+            }
+            joy(start[0], start[1], true, POINTER_TRAVEL_MS)
+            delay(POINTER_TRAVEL_MS + 60)
+        } else hideOverlay(true)
         val ok = suspendCancellableCoroutine { cont ->
             val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, durationMs)).build()
             val accepted = try {
@@ -187,7 +199,7 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
             } catch (e: RuntimeException) { false }
             if (!accepted && cont.isActive) cont.resume(false)
         }
-        hideOverlay(false)
+        if (joy == null) hideOverlay(false)
         return ok
     }
 
@@ -307,6 +319,7 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
     }
 
     companion object {
+        private const val POINTER_TRAVEL_MS = 260L
         /** Max screenshot width and JPEG quality: small enough for fast uploads, sharp enough to read. */
         const val SHOT_WIDTH = 512
         const val SHOT_QUALITY = 60

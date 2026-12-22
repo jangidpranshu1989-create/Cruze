@@ -59,6 +59,11 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
         pointer.point(x, y, press, travelMs)
     }
 
+    /** Hides Joy for an instant while a screenshot is taken. */
+    fun hidden(value: Boolean) {
+        layer.visibility = if (value) View.INVISIBLE else View.VISIBLE
+    }
+
     fun targetChanged(available: Boolean) {
         ink.clear()
         pointer.targetChanged(available)

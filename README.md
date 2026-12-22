@@ -22,19 +22,25 @@ Tell Cruze what you want done. It reads the screen, then taps, scrolls and types
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="23%" alt="Cruze home screen">
-  <img src="docs/screenshots/providers.png" width="23%" alt="AI providers and fallback order">
-  <img src="docs/screenshots/modes.png" width="23%" alt="Speed and modes settings">
-  <img src="docs/screenshots/controls.png" width="23%" alt="Cruze Controls accessibility service">
+  <img src="docs/screenshots/providers.png" width="23%" alt="Bring your own AI: providers and fallback order">
+  <img src="docs/screenshots/add-provider.png" width="23%" alt="Add a provider">
+  <img src="docs/screenshots/modes.png" width="23%" alt="Voice, speed and modes settings">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/voice-session.png" width="94%" alt="Hands-free voice session: Let's ride, the spoken request, Cruze at work, the spoken result">
+  <br><sub>A hands-free session: Cruze greets you, hears "Open display settings", does it, and says what it did.</sub>
 </p>
 
 <details>
 <summary><b>Onboarding screens</b></summary>
 <p align="center">
   <img src="docs/screenshots/unwrap.png" width="23%" alt="Unwrap animation">
-  <img src="docs/screenshots/welcome.png" width="23%" alt="Meet Joy">
+  <img src="docs/screenshots/welcome.png" width="23%" alt="Hi, I'm Cruze">
   <img src="docs/screenshots/byok.png" width="23%" alt="Bring your own AI">
   <img src="docs/screenshots/apps.png" width="23%" alt="Works with any app">
 </p>
+<p align="center"><img src="docs/screenshots/controls.png" width="23%" alt="Cruze Controls accessibility service"></p>
 </details>
 
 ## Table of contents
@@ -61,6 +67,8 @@ Most phone agents only work with one paid subscription. Cruze works with **any O
 
 | | |
 | --- | --- |
+| **Hands-free voice** | Tap **Start** and just talk. No text box and no Google popup: Cruze listens in the background, shows your words on screen, does the task while its cursor moves and taps, says the result out loud, then listens for the next request |
+| **Voice with your own key** | Speech is transcribed with Groq Whisper, OpenAI or Gemini audio using your key, with fallback to the next key and then to the phone's own speech service |
 | **Bring your own key** | Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, Ollama, LM Studio or any `/v1/chat/completions` endpoint |
 | **Smart auto-fallback** | On `429`, `401/403`, quota errors, `5xx` or timeouts, Cruze retries the same screen on the next provider, key or model |
 | **Fast loop (Mode 1)** | Sends a compact list of on-screen elements, like `[1] Button "Send" at (940, 2100)`, and gets back one strict JSON action per step |
@@ -84,9 +92,19 @@ Most phone agents only work with one paid subscription. Cruze works with **any O
 1. Open Cruze and tap **Add API keys**.
 2. Pick a provider, paste your key, choose a model and save. Add more providers for fallback and reorder them with **Up / Down**.
 3. Tap **Enable app access** and turn on **Cruze Controls** in Accessibility settings.
-4. Tap **Start**, type or say what you want, for example *"Open Settings and turn on dark mode"*, and tap **Start** again.
+4. Tap **Start**. Cruze goes to your home screen, the cursor says **"Let's ride!"**, and it starts listening.
+5. Just say what you want, for example *"Open Settings and turn on dark mode"*. Cruze shows your words, does the task, tells you what it did, and listens again.
 
-A status pill shows each step. Tap it, the notification's **Stop** action, or the **Stop** button to end the task. You can change providers any time from **••• → AI providers & fallback**.
+The session ends when you say **"stop"** or **"bas"**, after two quiet turns, after 10 minutes, or when you tap **Stop** in the app or the notification. You can change providers any time from **••• → AI providers & fallback**.
+
+### How voice works
+
+| Step | What happens |
+| --- | --- |
+| Listen | Cruze records the mic itself and stops when you pause for about a second, so there's no popup |
+| Transcribe | Your Groq, OpenAI or Gemini key turns speech into text. If one fails (429, quota, error), the next key is tried, then the phone's own speech service |
+| Act | The text goes to the agent (fast loop or Gemini Live). The cursor flies to each tap so you can follow along |
+| Reply | The result is shown in a banner and spoken aloud, then Cruze listens for the next request |
 
 **Free keys to get started**
 
@@ -184,6 +202,7 @@ adb shell am broadcast -n inc.fun.cruze.debug/inc.fun.cruze.agent.DebugProviders
 ```
 
 - Add `--ez live true` to test Gemini Live Mode.
+- The emulator has no real microphone. Push a WAV into the app's files folder and add `--es voice_wav /data/data/inc.fun.cruze.debug/files/cmd.wav --ez voice true` to start a voice session that hears that clip.
 - `http://10.0.2.2:PORT/v1` reaches a server on your computer, such as Ollama.
 - `scripts/mock_llm.py` runs fake providers that return 429, quota and Live errors, so you can test fallback without real keys.
 - Watch each step with `adb logcat -s Cruze`.
@@ -193,7 +212,8 @@ adb shell am broadcast -n inc.fun.cruze.debug/inc.fun.cruze.agent.DebugProviders
 ```
 app/src/main/java/inc/fun/cruze/
 ├── agent/
-│   ├── AgentService.kt       # Task loop, status pill, stop handling
+│   ├── AgentService.kt       # Voice session loop, task runs, stop handling
+│   ├── VoiceInput.kt         # Popup-free listening, Whisper/Gemini transcription, fallback
 │   ├── UiTreeParser.kt       # Accessibility tree → numbered element list
 │   ├── ScreenWatcher.kt      # 250 ms debounced screen-change waits
 │   ├── LlmClient.kt          # OpenAI-compatible client, strict JSON
@@ -204,7 +224,7 @@ app/src/main/java/inc/fun/cruze/
 │   ├── Providers.kt          # Provider presets and models
 │   ├── ProviderStore.kt      # Keystore-encrypted API keys and order
 │   └── ProvidersActivity.kt  # Providers, Speed & modes UI
-├── art/                      # Joy mascot, setup animations, renderers
+├── art/                      # Cruze mascot, setup animations, renderers
 ├── MainActivity.kt           # Onboarding and home screen
 ├── StartTile.kt              # Quick Settings tile
 └── StartWidget.kt            # Home screen widget
@@ -219,6 +239,7 @@ scripts/mock_llm.py           # Mock providers for fallback testing
 - [ ] Per-app memory for repeated tasks
 - [ ] On-device model support
 - [ ] Hindi and other Indian language prompts
+- [ ] Wake word to start a session without touching the phone
 
 ## Contributing
 
@@ -230,6 +251,6 @@ Issues and pull requests are welcome.
 
 ## Credits and license
 
-Cruze is built on top of [Joyride](https://github.com/fundotinc/joyride) by Thomas Dimson and contributors ([fun.inc](https://fun.inc/)), used under the MIT License. This version adds bring-your-own-key providers, smart fallback and the dual-mode engine.
+Cruze is built on top of [Joyride](https://github.com/fundotinc/joyride) by Thomas Dimson and contributors ([fun.inc](https://fun.inc/)), used under the MIT License. This version adds bring-your-own-key providers, smart fallback, the dual-mode engine and a popup-free voice loop.
 
 Released under the [MIT License](LICENSE). Maintained by [Pranshu Jangid](https://github.com/jangidpranshu1989-create). Not affiliated with OpenAI or Google.

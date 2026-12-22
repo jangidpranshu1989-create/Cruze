@@ -12,7 +12,7 @@
     <string name="replay_setup">Replay setup</string>
     <string name="sign_out">Sign out</string>
     <string name="widget_name">Start Cruze</string>
-    <string name="widget_description">Start a voice session with Joy.</string>
+    <string name="widget_description">Start a voice session with Cruze.</string>
     <string name="add_widget">Add Widget to Home</string>
     <string name="add_tile">Add to Quick Settings</string>
     <string name="tile_active">Active</string>
@@ -30,10 +30,10 @@
     <string name="voice_greeting">"Let's ride!"</string>
     <string name="working">Working</string>
     <string name="access">During a session, Cruze reads the focused window, taps, swipes and edits text on your behalf. Screen sharing starts separately. Return to Cruze and tap Stop to end control.</string>
-    <string name="meet_joy">Open the foil pouch to meet Joy</string>
-    <string name="greeting">"Hi, I'm Joy."</string>
+    <string name="meet_joy">Open the foil pouch to meet Cruze</string>
+    <string name="greeting">"Hi, I'm Cruze."</string>
     <string name="sharing_notice">While in use, Cruze shares screen content with the AI provider you choose.</string>
-    <string name="enable_controls">Turn on %1$s to let Joy use any apps you have installed.</string>
+    <string name="enable_controls">Turn on %1$s to let Cruze use any apps you have installed.</string>
     <string name="access_help_title">Did Android block Cruze?</string>
     <string name="access_help">In App info, tap ⋮ and choose\n<b>Allow restricted settings</b>.</string>
     <string name="open_app_info">Open App info</string>
@@ -59,10 +59,5 @@
     <string name="using_chatgpt">Using ChatGPT Skydive.</string>
     <string name="using_api">Using your API keys.</string>
     <string name="stop_task">Stop task</string>
-    <string name="task_title">What should I do?</string>
-    <string name="task_hint">e.g. Turn on dark mode in Settings</string>
-    <string name="task_start">Start</string>
-    <string name="task_speak">Speak</string>
-    <string name="speech_unavailable">Speech input isn’t available. Type your request instead.</string>
     <string name="task_running">Working on it…</string>
 </resources>

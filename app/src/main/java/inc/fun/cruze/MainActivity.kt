@@ -504,7 +504,6 @@ class MainActivity : ComponentActivity() {
         offerWidget = false
         message = ""
         if (!ready) return show(Page.SIGN_IN)
-        if (useApi) return askTask()
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
         refresh()
@@ -518,40 +517,6 @@ class MainActivity : ComponentActivity() {
     private fun openProviders() {
         awaitingProviders = page == Page.SIGN_IN
         startActivity(Intent(this, ProvidersActivity::class.java))
-    }
-
-    /** API mode: ask what to do, by typing or speaking, then run the agent. */
-    private fun askTask(prefill: String = "") {
-        if (dialog?.isShowing == true) return
-        val input = EditText(this).apply {
-            hint = getString(R.string.task_hint)
-            setText(prefill)
-            setSelection(text.length)
-            minLines = 2
-            maxLines = 5
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        }
-        val frame = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
-        dialog = AlertDialog.Builder(this).setTitle(R.string.task_title).setView(frame)
-            .setPositiveButton(R.string.task_start) { _, _ -> beginTask(input.text.toString()) }
-            .setNeutralButton(R.string.task_speak) { _, _ -> listen() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show().also {
-                input.requestFocus()
-                it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-            }
-    }
-
-    private fun listen() {
-        try {
-            startActivityForResult(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, getString(R.string.task_title)), SPEECH)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, R.string.speech_unavailable, Toast.LENGTH_LONG).show()
-            askTask()
-        }
     }
 
     private fun beginTask(text: String) {
@@ -575,7 +540,17 @@ class MainActivity : ComponentActivity() {
     private fun requestVoicePermissions() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
-        else share()
+        else voiceGranted()
+    }
+
+    /** API mode talks through Cruze's own hands-free voice loop; ChatGPT mode shares the screen. */
+    private fun voiceGranted() {
+        if (!useApi) return share()
+        pendingStart = false
+        controlsWait.deadline = 0L
+        message = ""
+        AgentService.startVoice(this)
+        refresh()
     }
 
     private fun share() {
@@ -591,7 +566,7 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, grants: IntArray) {
         super.onRequestPermissionsResult(code, names, grants)
         if (code != MICROPHONE || !pendingStart) return
-        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
+        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) voiceGranted()
         else {
             pendingStart = false
             message = "Allow microphone access to start a voice session."
@@ -601,11 +576,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        if (code == SPEECH) {
-            val heard = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (result == RESULT_OK && !heard.isNullOrBlank()) askTask(heard)
-            return
-        }
         if (code != SCREEN || !pendingStart) return
         pendingStart = false
         if (result == RESULT_OK && data != null && login.signedIn && !live) {
@@ -659,7 +629,6 @@ class MainActivity : ComponentActivity() {
 
         private const val MICROPHONE = 1
         private const val SCREEN = 2
-        private const val SPEECH = 3
         private val visible = MutableStateFlow<MainActivity?>(null)
         private val loginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("ChatGPT sign-in"))
         private const val RETURN_TIMEOUT_MS = 180_000L
