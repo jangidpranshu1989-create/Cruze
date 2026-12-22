@@ -14,7 +14,7 @@ API mode runs one of two engines. Both use the same providers, the same safety r
 
 Each step runs observe → decide → act → wait for the screen to settle.
 
-1. **Node tree first** (`UiTreeParser.kt`). Joyride walks the accessibility tree and keeps visible nodes that are clickable, editable, scrollable, checkable or carry text. It sends them as one line each, with real screen-pixel centres:
+1. **Node tree first** (`UiTreeParser.kt`). Cruze walks the accessibility tree and keeps visible nodes that are clickable, editable, scrollable, checkable or carry text. It sends them as one line each, with real screen-pixel centres:
 
    ```
    [1] Button "Send" at (940, 2100)
@@ -24,7 +24,7 @@ Each step runs observe → decide → act → wait for the screen to settle.
 
    Clickable rows absorb their children's text, so a Settings row shows up as one tappable item. The list is capped at 150 nodes.
 
-2. **Screenshot only when needed.** Joyride attaches a 512 px wide, 60 % quality JPEG with numbered boxes only when the tree has nothing actionable (WebViews, games, images), after two repeated actions that didn't change the screen, or when **Always Vision** is on. Text-only models never get images.
+2. **Screenshot only when needed.** Cruze attaches a 512 px wide, 60 % quality JPEG with numbered boxes only when the tree has nothing actionable (WebViews, games, images), after two repeated actions that didn't change the screen, or when **Always Vision** is on. Text-only models never get images.
 
 3. **Strict JSON.** The system prompt asks for exactly one object, and the request sets `response_format: {"type":"json_object"}` when the provider supports it:
 
@@ -32,13 +32,13 @@ Each step runs observe → decide → act → wait for the screen to settle.
    {"thought": "short reason", "action": "tap", "node_id": 1, "x": 540, "y": 1200, "text": ""}
    ```
 
-   Actions: `tap`, `long_press`, `type`, `swipe`, `scroll`, `back`, `home`, `enter`, `open_app`, `wait`, `done`. When `node_id` is valid Joyride taps that node's centre. Otherwise it falls back to `x`/`y`. Providers that reject `response_format` are retried without it, and Joyride remembers that.
+   Actions: `tap`, `long_press`, `type`, `swipe`, `scroll`, `back`, `home`, `enter`, `open_app`, `wait`, `done`. When `node_id` is valid Cruze taps that node's centre. Otherwise it falls back to `x`/`y`. Providers that reject `response_format` are retried without it, and Cruze remembers that.
 
-4. **Event-driven waits** (`ScreenWatcher.kt`). Instead of sleeping a fixed time after each action, Joyride listens for `TYPE_WINDOW_STATE_CHANGED` and `TYPE_WINDOW_CONTENT_CHANGED` and continues as soon as the screen has been quiet for 250 ms. It waits at most 1.2 s for the first event and 3 s overall. Content-change events are only subscribed to while a task runs.
+4. **Event-driven waits** (`ScreenWatcher.kt`). Instead of sleeping a fixed time after each action, Cruze listens for `TYPE_WINDOW_STATE_CHANGED` and `TYPE_WINDOW_CONTENT_CHANGED` and continues as soon as the screen has been quiet for 250 ms. It waits at most 1.2 s for the first event and 3 s overall. Content-change events are only subscribed to while a task runs.
 
 5. **Fallback.** On `429`, `401`/`403`, quota errors, `5xx` or a timeout (25 s per request), the same prompt for the same screen goes to the next route right away. See [PROVIDERS.md](PROVIDERS.md).
 
-Logcat (`adb logcat -s Joyride`) shows a timing line for every step:
+Logcat (`adb logcat -s Cruze`) shows a timing line for every step:
 
 ```
 Step 3 via NIM · m: tap #9 (nodes=16 image=false observe=310ms llm=640ms)
@@ -46,7 +46,7 @@ Step 3 via NIM · m: tap #9 (nodes=16 image=false observe=310ms llm=640ms)
 
 ## Mode 2: Gemini Live
 
-Turn on **Gemini Live Mode (Real-Time)** once a Gemini key is saved. Joyride opens
+Turn on **Gemini Live Mode (Real-Time)** once a Gemini key is saved. Cruze opens
 
 ```
 wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=…
@@ -70,7 +70,7 @@ If the Live session fails, the task keeps going in Mode 1 with the actions done 
 | Close `1008` (invalid key, model not found) | Next key, then fall back |
 | Network error, stall | Fall back |
 
-Joyride switches keys only before the first action, so a task never repeats steps on a new session. The **Speed & modes** subtitle shows when Live is paused.
+Cruze switches keys only before the first action, so a task never repeats steps on a new session. The **Speed & modes** subtitle shows when Live is paused.
 
 ## Testing without real keys
 
@@ -87,7 +87,7 @@ Joyride switches keys only before the first action, so a task never repeats step
 ```sh
 python3 scripts/mock_llm.py &
 # Mode 1: 429 → quota → good provider
-adb shell "am broadcast -p inc.fun.joyride.debug -a inc.fun.joyride.debug.PROVIDERS \
+adb shell "am broadcast -p inc.fun.cruze.debug -a inc.fun.cruze.debug.PROVIDERS \
   --es json '[{\"id\":\"g\",\"preset\":\"groq\",\"baseUrl\":\"http://10.0.2.2:8001/v1\",\"apiKeys\":[\"k\"],\"models\":[\"m\"]},
              {\"id\":\"o\",\"preset\":\"openrouter\",\"baseUrl\":\"http://10.0.2.2:8003/v1\",\"apiKeys\":[\"k\"],\"models\":[\"m\"]},
              {\"id\":\"n\",\"preset\":\"nim\",\"baseUrl\":\"http://10.0.2.2:8002/v1\",\"apiKeys\":[\"k\"],\"models\":[\"m\"]}]' \

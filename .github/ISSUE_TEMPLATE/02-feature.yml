@@ -1,10 +1,10 @@
 name: Feature request
-description: Suggest an improvement to Joyride.
+description: Suggest an improvement to Cruze.
 body:
   - type: textarea
     id: request
     attributes:
-      label: What would you like Joyride to do?
+      label: What would you like Cruze to do?
       description: Describe what you’re trying to do and how this change would help.
     validations:
       required: true

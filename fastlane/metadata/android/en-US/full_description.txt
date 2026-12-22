@@ -1,7 +1,7 @@
-Ask Joyride to open an app, change a setting or find something on a page, and it taps, scrolls and types for you. Start from the app, a home screen widget or Quick Settings.
+Ask Cruze to open an app, change a setting or find something on a page, and it taps, scrolls and types for you. Start from the app, a home screen widget or Quick Settings.
 
-Bring your own AI: use an API key from Google Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, a local Ollama server or any OpenAI-compatible endpoint. No subscription is required. Add several providers, keys and models, and Joyride switches automatically when one is rate limited, out of quota or unavailable, then returns to your first choice once it recovers.
+Bring your own AI: use an API key from Google Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, a local Ollama server or any OpenAI-compatible endpoint. No subscription is required. Add several providers, keys and models, and Cruze switches automatically when one is rate limited, out of quota or unavailable, then returns to your first choice once it recovers.
 
-Joyride uses Android Accessibility to read screen content, tap, scroll and type on your behalf. Each step sends a screenshot and the visible text only to the provider you chose. Password fields are never read or typed. Tap Stop to end a task.
+Cruze uses Android Accessibility to read screen content, tap, scroll and type on your behalf. Each step sends a screenshot and the visible text only to the provider you chose. Password fields are never read or typed. Tap Stop to end a task.
 
-ChatGPT Pro users can still use the original Skydive voice mode. Requires Android 13 or later. Joyride is an independent project and is not affiliated with OpenAI.
+ChatGPT Pro users can still use the original Skydive voice mode. Requires Android 13 or later. Cruze is an independent project and is not affiliated with OpenAI.

@@ -1,76 +1,225 @@
-# <img src="docs/icon.svg" width="40" height="40" align="absmiddle" alt=""> Joyride
+<div align="center">
 
-An Android phone agent that works with **your own API key** from any OpenAI-compatible provider. **[Install Here](https://github.com/fundotinc/joyride/releases/latest)**
+<img src="docs/icon.svg" width="96" height="96" alt="Cruze logo">
 
-No ChatGPT subscription is required. Add a key from Google Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, a local Ollama/LM Studio server or any other `/v1/chat/completions` endpoint. Add several and Joyride falls back automatically when one hits a rate limit, runs out of quota or goes down. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
+# Cruze
 
-Two engines are built in. The **fast loop** sends a compact list of on-screen elements and gets back one strict JSON action per step, with a screenshot only when the screen has no readable elements. **Gemini Live Mode** keeps a real-time WebSocket session open, streams the screen and lets Gemini call device actions directly. If Live runs out of quota it falls back to the fast loop automatically. See [docs/ENGINE.md](docs/ENGINE.md).
+**An AI agent that uses your Android phone for you. Bring your own API key, no subscription needed.**
 
-The original voice mode, a port of OpenAI's Skydive, is still available as an option for **ChatGPT Pro** users in [supported regions](https://openai.com/index/meet-skydive/).
+Tell Cruze what you want done. It reads the screen, then taps, scrolls and types until the task is finished.
 
-The same APK works on ARM phones and x86_64 emulators running **Android 13 or later**.
+[![Download APK](https://img.shields.io/badge/Download-APK-459DFF?style=for-the-badge&logo=android&logoColor=white)](https://github.com/jangidpranshu1989-create/Cruze/releases/latest/download/Cruze.apk)
+[![Latest release](https://img.shields.io/github/v/release/jangidpranshu1989-create/Cruze?style=for-the-badge&color=222)](https://github.com/jangidpranshu1989-create/Cruze/releases/latest)
 
-[![Discord](https://img.shields.io/discord/1544483755685585028?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/qYBbGmwBhr)
+![Android 13+](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin&logoColor=white)
+![Tests](https://img.shields.io/badge/unit%20tests-73%20passing-success)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue)
 
-https://github.com/user-attachments/assets/b813320c-8d24-4f45-96f4-c1636f3f0c61
+</div>
 
-[Install the latest APK](https://github.com/fundotinc/joyride/releases/latest)
+---
 
-## How to use
+<p align="center">
+  <img src="docs/screenshots/home.png" width="23%" alt="Cruze home screen">
+  <img src="docs/screenshots/providers.png" width="23%" alt="AI providers and fallback order">
+  <img src="docs/screenshots/modes.png" width="23%" alt="Speed and modes settings">
+  <img src="docs/screenshots/controls.png" width="23%" alt="Cruze Controls accessibility service">
+</p>
 
-1. Unpack the Joyride package.
-2. Tap **Add API keys**, pick a provider, paste your key and save. Add more providers for fallback and order them with **Up/Down**. (Or tap **Sign in with ChatGPT Pro instead** for the original voice mode.)
-3. Tap **Enable app access**, then turn on [**Joyride Controls**](docs/controls.jpg) in Android’s Accessibility settings.
-4. Tap **Start**, type or speak what you want done, and tap **Start** again.
+## Table of contents
 
-While a task runs, a status pill shows what Joyride is doing. Tap it, the notification's **Stop** action, or Joyride's **Stop** button to end the task. Manage keys any time from **••• → AI providers & fallback**.
+- [Why Cruze](#why-cruze)
+- [Features](#features)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Supported providers](#supported-providers)
+- [How it works](#how-it-works)
+- [Privacy and safety](#privacy-and-safety)
+- [Build from source](#build-from-source)
+- [Testing on an emulator](#testing-on-an-emulator)
+- [Project structure](#project-structure)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Credits and license](#credits-and-license)
 
-On Samsung Galaxy, go to **Accessibility → Installed apps → Joyride Controls** and turn on the top switch.
+## Why Cruze
 
-To launch from Quick Settings, open the **•••** menu, choose **Add to Quick Settings**, and confirm. Tap the Joyride tile to start a session. When it shows **Active**, tap it again to stop sharing.
+Most phone agents only work with one paid subscription. Cruze works with **any OpenAI-compatible API**. You can use free tiers from Gemini, Groq, OpenRouter or NVIDIA NIM, or a model running on your own computer. Add several providers, and when one hits a rate limit or runs out of quota, Cruze moves to the next one and finishes the task.
 
-To add a home screen widget, open the **•••** menu and choose [**Add Widget to Home**](docs/widget.png). Tap Joy in the widget to start a session. The widget stays empty until the session ends and Joy returns.
+## Features
 
-In API mode, each step sends the on-screen elements (and a small screenshot when needed) to the provider you configured, and nothing else. Gemini Live Mode streams screen frames, and microphone audio only if you turn on **Live mic**. Password fields are never read or typed, and permission and install screens are off-limits. In ChatGPT mode, Joyride shares your screen and microphone audio with OpenAI. Return to Joyride and tap **Stop** to end sharing. Sessions end automatically after 10 minutes.
+| | |
+| --- | --- |
+| **Bring your own key** | Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, Ollama, LM Studio or any `/v1/chat/completions` endpoint |
+| **Smart auto-fallback** | On `429`, `401/403`, quota errors, `5xx` or timeouts, Cruze retries the same screen on the next provider, key or model |
+| **Fast loop (Mode 1)** | Sends a compact list of on-screen elements, like `[1] Button "Send" at (940, 2100)`, and gets back one strict JSON action per step |
+| **Text-first vision** | Sends a 512 px, 60 % JPEG only when the screen has no readable elements, or when **Always Vision** is on |
+| **Event-driven waits** | Listens for window changes and moves on after 250 ms of quiet instead of fixed sleeps |
+| **Gemini Live Mode (Mode 2)** | A real-time WebSocket session (`BidiGenerateContent`) that streams screen frames at 1–2 FPS plus optional mic audio. Gemini acts through function calls |
+| **Live → fast loop fallback** | If Live runs out of quota, the task continues in the fast loop with your other providers |
+| **Launch anywhere** | Start from the app, a home screen widget, Quick Settings or by voice |
+| **Universal APK** | One APK for ARM phones and x86_64 emulators |
 
-Choose **••• → Mute microphone** in Joyride while connecting or during a call. Screen sharing and remote control continue. Choose **Unmute microphone** in the same menu to speak again.
+## Install
 
-## Develop
+1. Download **[Cruze.apk](https://github.com/jangidpranshu1989-create/Cruze/releases/latest/download/Cruze.apk)** from the [latest release](https://github.com/jangidpranshu1989-create/Cruze/releases/latest).
+2. Open it on your phone and allow installs from your browser or file manager when Android asks.
+3. Requires **Android 13 or later**.
 
-Use JDK 21, Android SDK 37, Build Tools 37.0.0 or 36.0.0, and Node 24+. Set `JAVA_HOME` and `ANDROID_HOME`.
+> Android 13+ blocks Accessibility for sideloaded apps at first. If **Cruze Controls** is greyed out, open **Settings → Apps → Cruze → ⋮ → Allow restricted settings**, then try again. The app shows a short animation of these steps.
 
-For a debug build, run `./gradlew assembleDebug` and install `app/build/outputs/apk/debug/app-debug.apk`.
-Look for **Joyride Dev** and **Joyride Controls (Dev)** when testing alongside the release app.
+## Quick start
 
-```sh
-./gradlew testDebugUnitTest lintRelease
-node --test tests/*.test.mjs
-./gradlew connectedDebugAndroidTest  # Set ANDROID_SERIAL first
+1. Open Cruze and tap **Add API keys**.
+2. Pick a provider, paste your key, choose a model and save. Add more providers for fallback and reorder them with **Up / Down**.
+3. Tap **Enable app access** and turn on **Cruze Controls** in Accessibility settings.
+4. Tap **Start**, type or say what you want, for example *"Open Settings and turn on dark mode"*, and tap **Start** again.
+
+A status pill shows each step. Tap it, the notification's **Stop** action, or the **Stop** button to end the task. You can change providers any time from **••• → AI providers & fallback**.
+
+**Free keys to get started**
+
+| Provider | Get a key | Good default model |
+| --- | --- | --- |
+| Google Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` (also unlocks Gemini Live) |
+| Groq | [console.groq.com/keys](https://console.groq.com/keys) | `qwen/qwen3.8-27b` |
+| OpenRouter | [openrouter.ai/keys](https://openrouter.ai/keys) | any `:free` model |
+| NVIDIA NIM | [build.nvidia.com](https://build.nvidia.com) | any hosted chat model |
+
+## Supported providers
+
+Any server that speaks the OpenAI Chat Completions API works. Built-in presets fill in the base URL for you:
+
+```
+Google Gemini   https://generativelanguage.googleapis.com/v1beta/openai
+Groq            https://api.groq.com/openai/v1
+OpenRouter      https://openrouter.ai/api/v1
+NVIDIA NIM      https://integrate.api.nvidia.com/v1
+OpenAI          https://api.openai.com/v1
+Ollama (local)  http://<your-pc-ip>:11434/v1
+Custom          any OpenAI-compatible base URL
 ```
 
-The [device benchmark](docs/benchmark.md) runs locally without a ChatGPT account.
+Each provider can hold several keys and several models. Cruze tries them in order. A provider that fails gets a cooldown and comes back automatically once it recovers. See [docs/PROVIDERS.md](docs/PROVIDERS.md) for the full fallback rules.
 
-### Test API mode on an emulator
+## How it works
 
-Debug builds include `x86_64` libraries and a test hook for seeding providers over adb:
+```mermaid
+flowchart LR
+    A[Your task] --> B{Gemini Live on?}
+    B -- yes --> L[Mode 2: Live WebSocket<br/>frames + function calls]
+    L -- quota / error --> F
+    B -- no --> F[Mode 1: Fast loop]
+    F --> O[Read UI tree<br/>screenshot only if needed]
+    O --> R[Fallback router]
+    R --> P1[Provider 1]
+    R -. 429 / 5xx / timeout .-> P2[Provider 2]
+    R -. still failing .-> P3[Provider 3]
+    P1 & P2 & P3 --> J[Strict JSON action]
+    J --> D[Tap / type / swipe<br/>via Accessibility]
+    D --> W[Wait for screen to settle<br/>250 ms debounce]
+    W --> O
+```
+
+**Mode 1 (fast loop).** `UiTreeParser` turns the accessibility tree into short numbered lines. The model replies with one action:
+
+```json
+{"thought": "Open Display settings", "action": "tap", "node_id": 8, "x": 540, "y": 1210, "text": ""}
+```
+
+The supported actions are `tap`, `long_press`, `type`, `swipe`, `scroll`, `back`, `home`, `enter`, `open_app`, `wait` and `done`.
+
+**Mode 2 (Gemini Live).** Cruze keeps a Live session open, sends frames only when the screen changes, runs each `toolCall` on the device and replies with the result and the fresh element list.
+
+The full design, timings and logs are in [docs/ENGINE.md](docs/ENGINE.md).
+
+## Privacy and safety
+
+- Your API keys stay on your phone, in app-private storage.
+- Each step sends only the visible screen elements, plus a small screenshot when needed, to the provider **you** chose. There is no Cruze server.
+- Password fields are never read or typed. Permission and install screens are off-limits.
+- Gemini Live streams the microphone only when **Live mic** is on.
+- Sessions end automatically after 10 minutes, and **Stop** ends control at any time.
+
+## Build from source
+
+**Requirements:** JDK 21, Android SDK 37 (Build Tools 37.0.0 or 36.0.0) and Node 24+ for the JS tests.
+
+```sh
+git clone https://github.com/jangidpranshu1989-create/Cruze.git
+cd Cruze
+export JAVA_HOME=/path/to/jdk-21 ANDROID_HOME=/path/to/android-sdk
+
+./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest      # 73 unit tests
+node --test tests/*.test.mjs
+```
+
+Debug builds install as **Cruze Dev** (`inc.fun.cruze.debug`), so they can sit next to a release build.
+
+## Testing on an emulator
+
+Debug builds include x86_64 libraries and a hook for adding providers over adb:
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell settings put secure enabled_accessibility_services inc.fun.joyride.debug/inc.fun.joyride.skydive.SkydiveWindows
+adb shell settings put secure enabled_accessibility_services \
+  inc.fun.cruze.debug/inc.fun.cruze.skydive.SkydiveWindows
 adb shell settings put secure accessibility_enabled 1
-adb shell am broadcast -n inc.fun.joyride.debug/inc.fun.joyride.agent.DebugProviders \
+
+adb shell am broadcast -n inc.fun.cruze.debug/inc.fun.cruze.agent.DebugProviders \
   --es json '[{"id":"g","preset":"gemini","label":"Gemini","baseUrl":"https://generativelanguage.googleapis.com/v1beta/openai","apiKeys":["YOUR_KEY"],"models":["gemini-3.8-flash"]}]' \
   --es task "Open Settings and show Display settings"
 ```
 
-`http://10.0.2.2:PORT/v1` reaches a server on your computer, e.g. Ollama. Add `--ez live true` for Gemini Live Mode. `scripts/mock_llm.py` provides fake providers for testing fallback without keys (see [docs/ENGINE.md](docs/ENGINE.md#testing-without-real-keys)).
+- Add `--ez live true` to test Gemini Live Mode.
+- `http://10.0.2.2:PORT/v1` reaches a server on your computer, such as Ollama.
+- `scripts/mock_llm.py` runs fake providers that return 429, quota and Live errors, so you can test fallback without real keys.
+- Watch each step with `adb logcat -s Cruze`.
 
-## Release
+## Project structure
 
-Bump `versionCode` and `versionName` in `app/build.gradle.kts`. Point `SKYDROID_KEY_DIR` (default `~/.local/share/skydroid`) at the original `release.p12` (alias `skydroid`) and its one-line `password` file.
+```
+app/src/main/java/inc/fun/cruze/
+├── agent/
+│   ├── AgentService.kt       # Task loop, status pill, stop handling
+│   ├── UiTreeParser.kt       # Accessibility tree → numbered element list
+│   ├── ScreenWatcher.kt      # 250 ms debounced screen-change waits
+│   ├── LlmClient.kt          # OpenAI-compatible client, strict JSON
+│   ├── FallbackRouter.kt     # Provider/key/model fallback and cooldowns
+│   ├── GeminiLive.kt         # BidiGenerateContent WebSocket client
+│   ├── LiveAgent.kt          # Mode 2 loop and fallback to Mode 1
+│   ├── DeviceControl.kt      # Tap, type, swipe, scroll, open app
+│   ├── Providers.kt          # Provider presets and models
+│   ├── ProviderStore.kt      # Keystore-encrypted API keys and order
+│   └── ProvidersActivity.kt  # Providers, Speed & modes UI
+├── art/                      # Joy mascot, setup animations, renderers
+├── MainActivity.kt           # Onboarding and home screen
+├── StartTile.kt              # Quick Settings tile
+└── StartWidget.kt            # Home screen widget
+kernel/service/               # Accessibility service, overlays, voice session
+docs/                         # ENGINE.md, PROVIDERS.md, benchmark
+scripts/mock_llm.py           # Mock providers for fallback testing
+```
 
-Run `./scripts/release.sh` to test, sign, and verify. Attach `joyride.apk` and `joyride.apk.sha256` from `app/build/outputs/apk/release/` to a private GitHub Release.
+## Roadmap
 
----
+- [ ] Signed release builds with in-app update checks
+- [ ] Per-app memory for repeated tasks
+- [ ] On-device model support
+- [ ] Hindi and other Indian language prompts
 
-[MIT License](LICENSE). Made by [fun.inc](https://fun.inc/). Not affiliated with OpenAI.
+## Contributing
+
+Issues and pull requests are welcome.
+
+1. Fork the repo and create a branch: `git checkout -b feature/my-change`.
+2. Run `./gradlew testDebugUnitTest` before you push.
+3. Open a pull request with a short description and, for UI changes, a screenshot.
+
+## Credits and license
+
+Cruze is built on top of [Joyride](https://github.com/fundotinc/joyride) by Thomas Dimson and contributors ([fun.inc](https://fun.inc/)), used under the MIT License. This version adds bring-your-own-key providers, smart fallback and the dual-mode engine.
+
+Released under the [MIT License](LICENSE). Maintained by [Pranshu Jangid](https://github.com/jangidpranshu1989-create). Not affiliated with OpenAI or Google.

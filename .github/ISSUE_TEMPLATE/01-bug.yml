@@ -1,12 +1,12 @@
 name: Bug report
-description: Report a problem with installation, setup, or a Joyride session.
+description: Report a problem with installation, setup, or a Cruze session.
 body:
   - type: markdown
     attributes:
       value: |
-        Joyride requires Android 13 or later. Check the [latest release](https://github.com/fundotinc/joyride/releases/latest) and [existing issues](https://github.com/fundotinc/joyride/issues) first.
+        Cruze requires Android 13 or later. Check the [latest release](https://github.com/fundotinc/cruze/releases/latest) and [existing issues](https://github.com/fundotinc/cruze/issues) first.
 
-        If Google Play Protect blocked installation, please add your details to [#34](https://github.com/fundotinc/joyride/issues/34).
+        If Google Play Protect blocked installation, please add your details to [#34](https://github.com/fundotinc/cruze/issues/34).
   - type: input
     id: phone
     attributes:
@@ -22,9 +22,9 @@ body:
     validations:
       required: true
   - type: input
-    id: joyride
+    id: cruze
     attributes:
-      label: Joyride version
+      label: Cruze version
       description: If installation failed, use the version on the download page.
       placeholder: "0.1.27"
     validations:
@@ -37,6 +37,6 @@ body:
         Tell us what you did, what you expected, and what happened. Include the exact error message if you saw one.
 
         This report is public. Leave out sign-in links, codes, and personal details. Check screenshots before attaching them.
-      placeholder: I tapped Start and approved screen sharing. Joyride returned to the home screen and showed “Session declined or interrupted.”
+      placeholder: I tapped Start and approved screen sharing. Cruze returned to the home screen and showed “Session declined or interrupted.”
     validations:
       required: true
