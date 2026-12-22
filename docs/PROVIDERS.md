@@ -16,7 +16,7 @@ Joyride talks to any server that implements the OpenAI Chat Completions API (`PO
 
 Model IDs change often. Tap **Load models from server** while editing a provider to pick from the provider's live `/models` list. Free tiers change too, so check each provider's current limits.
 
-Vision models work best because Joyride sends a screenshot with numbered boxes. Text-only models still work: Joyride also sends a list of on-screen elements, and it drops the screenshot automatically if a model rejects images.
+Joyride sends a compact list of on-screen elements first, so fast text-only models work well. It adds a small screenshot with numbered boxes only when the screen has no readable elements, when the agent gets stuck, or when **Always Vision** is on. If a model rejects images, Joyride drops the screenshot automatically. For the real-time Gemini Live mode, see [ENGINE.md](ENGINE.md).
 
 ## How fallback works
 
@@ -31,7 +31,7 @@ For every step of a task, Joyride uses the first route that isn't cooling down. 
 | `401`/`403` | Treats the key as invalid and skips it until you edit it |
 | `404` or "model not found / decommissioned" | Skips that model for 6 hours |
 | Model rejects images | Retries the same route with text only, and remembers that |
-| Model rejects tools/function calling | Retries the same route in JSON mode, and remembers that |
+| Model rejects `response_format` or tools | Retries the same route in plain JSON, and remembers that |
 | Prompt too long | Retries without the screenshot |
 | `5xx`, `408`, `409`, `529`, timeouts, network errors | Short cooldown, next route |
 | Unusable reply | One retry in JSON mode, then next route |
@@ -42,6 +42,6 @@ Each step is a self-contained request (task, recent actions, current screen), so
 
 ## Privacy
 
-API keys are encrypted with an Android Keystore key and never leave the device except in the `Authorization` header to the provider they belong to. App backups are disabled. Each step sends the task, a screenshot and visible screen text to the selected provider. Password fields are never read or typed, and Joyride won't act on permission or package-installer screens or while the phone is locked.
+API keys are encrypted with an Android Keystore key and never leave the device except in the `Authorization` header to the provider they belong to. App backups are disabled. Each step sends the task, visible screen elements and, when needed, a small screenshot to the selected provider. Password fields are never read or typed, and Joyride won't act on permission or package-installer screens or while the phone is locked.
 
 Cleartext HTTP is only allowed for `10.0.2.2`, `localhost` and `127.0.0.1`, for local servers.

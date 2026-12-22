@@ -4,6 +4,8 @@ An Android phone agent that works with **your own API key** from any OpenAI-comp
 
 No ChatGPT subscription is required. Add a key from Google Gemini, Groq, OpenRouter, NVIDIA NIM, OpenAI, a local Ollama/LM Studio server or any other `/v1/chat/completions` endpoint. Add several and Joyride falls back automatically when one hits a rate limit, runs out of quota or goes down. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
+Two engines are built in. The **fast loop** sends a compact list of on-screen elements and gets back one strict JSON action per step, with a screenshot only when the screen has no readable elements. **Gemini Live Mode** keeps a real-time WebSocket session open, streams the screen and lets Gemini call device actions directly. If Live runs out of quota it falls back to the fast loop automatically. See [docs/ENGINE.md](docs/ENGINE.md).
+
 The original voice mode, a port of OpenAI's Skydive, is still available as an option for **ChatGPT Pro** users in [supported regions](https://openai.com/index/meet-skydive/).
 
 The same APK works on ARM phones and x86_64 emulators running **Android 13 or later**.
@@ -29,7 +31,7 @@ To launch from Quick Settings, open the **•••** menu, choose **Add to Quic
 
 To add a home screen widget, open the **•••** menu and choose [**Add Widget to Home**](docs/widget.png). Tap Joy in the widget to start a session. The widget stays empty until the session ends and Joy returns.
 
-In API mode, each step sends a screenshot and the on-screen text to the provider you configured, and nothing else. Password fields are never read or typed, and permission and install screens are off-limits. In ChatGPT mode, Joyride shares your screen and microphone audio with OpenAI. Return to Joyride and tap **Stop** to end sharing. Sessions end automatically after 10 minutes.
+In API mode, each step sends the on-screen elements (and a small screenshot when needed) to the provider you configured, and nothing else. Gemini Live Mode streams screen frames, and microphone audio only if you turn on **Live mic**. Password fields are never read or typed, and permission and install screens are off-limits. In ChatGPT mode, Joyride shares your screen and microphone audio with OpenAI. Return to Joyride and tap **Stop** to end sharing. Sessions end automatically after 10 minutes.
 
 Choose **••• → Mute microphone** in Joyride while connecting or during a call. Screen sharing and remote control continue. Choose **Unmute microphone** in the same menu to speak again.
 
@@ -61,7 +63,7 @@ adb shell am broadcast -n inc.fun.joyride.debug/inc.fun.joyride.agent.DebugProvi
   --es task "Open Settings and show Display settings"
 ```
 
-`http://10.0.2.2:PORT/v1` reaches a server on your computer, e.g. Ollama.
+`http://10.0.2.2:PORT/v1` reaches a server on your computer, e.g. Ollama. Add `--ez live true` for Gemini Live Mode. `scripts/mock_llm.py` provides fake providers for testing fallback without keys (see [docs/ENGINE.md](docs/ENGINE.md#testing-without-real-keys)).
 
 ## Release
 

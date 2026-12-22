@@ -17,6 +17,8 @@ class SkydiveWindows : AccessibilityService() {
     companion object {
         var instance: SkydiveWindows? = null
             private set
+        /** Screen-change hook for the bring-your-own-key agent. */
+        @Volatile var listener: ((AccessibilityEvent) -> Unit)? = null
     }
     override fun onServiceConnected() {
         instance = this
@@ -35,6 +37,8 @@ class SkydiveWindows : AccessibilityService() {
     }
     override fun onInterrupt() { SkydiveForeground.active?.end() }
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        listener?.invoke(event)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val active = SkydiveForeground.active ?: return
         if (event.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) active.interruptInput()
         active.observe()

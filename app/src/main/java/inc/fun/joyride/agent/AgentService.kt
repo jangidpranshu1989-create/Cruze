@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.Gravity
@@ -37,13 +38,14 @@ class AgentService : Service() {
     private var overlay: TextView? = null
     private var tts: TextToSpeech? = null
     private var router: FallbackRouter? = null
+    private var watcher: ScreenWatcher? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stop("Stopped."); return START_NOT_STICKY }
         val task = intent?.getStringExtra(EXTRA_TASK)?.trim().orEmpty()
-        startForeground(NOTIFICATION, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForegroundSafely()
         if (task.isEmpty() || job?.isActive == true) {
             if (job?.isActive != true) stopSelf()
             return START_NOT_STICKY
@@ -54,55 +56,53 @@ class AgentService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Adds the microphone type only when Live mic streaming is on and allowed; never fails the task over it. */
+    private fun startForegroundSafely() {
+        val store = ProviderStore(this)
+        val wantMic = store.liveMode && store.liveMic &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        micForeground = false
+        if (wantMic) try {
+            startForeground(NOTIFICATION, notification("Starting…"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            micForeground = true
+            return
+        } catch (e: Exception) { Log.i("Joyride", "Microphone unavailable in background: ${e.javaClass.simpleName}") }
+        startForeground(NOTIFICATION, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+    }
+
     private suspend fun run(task: String) {
         val ax = SkydiveWindows.instance
         if (ax == null) return finish("Turn on Joyride controls in Accessibility settings first.", false)
         val store = ProviderStore(this)
         val routes = store.routes()
-        if (routes.isEmpty()) return finish("Add at least one AI provider with an API key first.", false)
+        val live = store.liveMode && store.liveAvailable && store.liveBlockedUntil < System.currentTimeMillis()
+        if (routes.isEmpty() && !live) return finish("Add at least one AI provider with an API key first.", false)
         val speak = store.speakResults
         if (speak) tts = TextToSpeech(this) {}
         showOverlay(ax)
-        val r = FallbackRouter(routes, LlmClient(), ProviderStore.health(this), events = { Log.i("Joyride", "Fallback: $it"); status(it, transient = true) })
-        router = r
         val device = DeviceControl(ax) { hidden -> withContext(Dispatchers.Main) { overlay?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE } }
-        val history = ArrayDeque<String>()
-        var note: String? = null
-        var lastSignature = ""
-        var repeats = 0
+        val screen = ScreenWatcher(ax).also { it.start(); watcher = it }
         val started = System.currentTimeMillis()
         try {
+            var since = SystemClock.uptimeMillis()
             ax.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
-            delay(700)
-            for (step in 1..MAX_STEPS) {
-                if (System.currentTimeMillis() - started > MAX_MS) return finish("I ran out of time for this task.", false)
-                status("Looking at the screen…")
-                val wantImage = routes.any { it.provider.vision }
-                val observation = withContext(Dispatchers.Default) { device.observe(wantImage) }
-                val prompt = ChatPrompt(AgentProtocol.system(),
-                    AgentProtocol.userPrompt(task, observation, history.toList(), step, MAX_STEPS, note),
-                    observation.jpegBase64, AgentProtocol.tools)
-                note = null
-                status("Thinking…")
-                var decision: Decision? = null
-                val reply = withContext(Dispatchers.IO) {
-                    r.complete(prompt) { reply -> AgentProtocol.decide(reply, observation)?.also { decision = it } != null }
+            screen.awaitSettle(since)
+            var history = emptyList<String>()
+            if (live) {
+                Log.i("Joyride", "Mode 2: Gemini Live")
+                when (val outcome = LiveAgent(this, store, device, screen) { status(it, transient = true) }
+                    .run(task, MAX_STEPS, started + MAX_MS)) {
+                    is LiveAgent.Outcome.Finished -> return finish(outcome.message, outcome.success)
+                    is LiveAgent.Outcome.Fallback -> {
+                        history = outcome.history
+                        if (routes.isEmpty()) return finish(outcome.reason + ". Add a Groq, NVIDIA or OpenRouter key for automatic fallback.", false)
+                        Log.i("Joyride", "Fallback: Gemini Live → fast loop (${outcome.reason})")
+                        status("Gemini Live: ${outcome.reason} → switching to fast mode", transient = true)
+                    }
                 }
-                val d = decision ?: AgentProtocol.decide(reply, observation) ?: continue
-                Log.i("Joyride", "Step $step via ${reply.route?.name}: ${d.action.summary()}")
-                if (d.action is AgentAction.Finish) return finish(d.action.message, d.action.success)
-                status(d.thought.ifBlank { d.action.summary() })
-                val signature = d.action.summary() + "@" + observation.elements.hashCode()
-                repeats = if (signature == lastSignature) repeats + 1 else 0
-                lastSignature = signature
-                if (repeats >= 2) note = "Your last actions repeated without changing the screen. Try a different approach."
-                if (repeats >= 5) return finish("I got stuck repeating the same step, so I stopped.", false)
-                val result = device.perform(d.action)
-                history.addLast("${d.action.summary()} → $result")
-                while (history.size > HISTORY) history.removeFirst()
-                delay(SETTLE_MS)
             }
-            finish("I reached the step limit before finishing.", false)
+            fastLoop(task, store, routes, device, screen, history, started)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FallbackRouter.AllProvidersFailed) {
@@ -112,7 +112,69 @@ class AgentService : Service() {
         } catch (e: Exception) {
             Log.w("Joyride", "Agent failed", e)
             finish("Something went wrong: " + e.javaClass.simpleName, false)
+        } finally {
+            screen.stop()
         }
+    }
+
+    /**
+     * Mode 1: observe → one small JSON request → act → wait for the screen to settle.
+     * Text-first: the compact node tree is sent; a 512 px screenshot only when the tree
+     * is empty, after the agent got stuck, or when Always Vision is on.
+     */
+    private suspend fun fastLoop(task: String, store: ProviderStore, routes: List<Route>, device: DeviceControl,
+                                 screen: ScreenWatcher, previous: List<String>, started: Long) {
+        Log.i("Joyride", "Mode 1: fast loop over ${routes.size} route(s)")
+        val r = FallbackRouter(routes, LlmClient(timeoutMs = REQUEST_TIMEOUT_MS), ProviderStore.health(this),
+            events = { Log.i("Joyride", "Fallback: $it"); status(it, transient = true) })
+        router = r
+        val history = ArrayDeque(previous.takeLast(HISTORY))
+        val alwaysVision = store.alwaysVision
+        var note: String? = null
+        var lastSignature = ""
+        var repeats = 0
+        var forceVision = false
+        for (step in 1..MAX_STEPS) {
+            if (System.currentTimeMillis() - started > MAX_MS) return finish("I ran out of time for this task.", false)
+            val mode = when {
+                alwaysVision || forceVision -> DeviceControl.Vision.ALWAYS
+                routes.any { it.provider.vision } -> DeviceControl.Vision.AUTO
+                else -> DeviceControl.Vision.NEVER
+            }
+            val t0 = SystemClock.uptimeMillis()
+            val observation = withContext(Dispatchers.Default) { device.observe(mode) }
+            val prompt = ChatPrompt(AgentProtocol.system(),
+                AgentProtocol.userPrompt(task, observation, history.toList(), step, MAX_STEPS, note), observation.jpegBase64)
+            note = null
+            status("Thinking…")
+            var decision: Decision? = null
+            val t1 = SystemClock.uptimeMillis()
+            val reply = withContext(Dispatchers.IO) {
+                r.complete(prompt) { reply -> AgentProtocol.decide(reply, observation)?.also { decision = it } != null }
+            }
+            val t2 = SystemClock.uptimeMillis()
+            val d = decision ?: AgentProtocol.decide(reply, observation) ?: continue
+            Log.i("Joyride", "Step $step via ${reply.route?.name}: ${d.action.summary()} " +
+                "(nodes=${observation.elements.size} image=${observation.jpegBase64 != null} observe=${t1 - t0}ms llm=${t2 - t1}ms)")
+            if (d.action is AgentAction.Finish) return finish(d.action.message, d.action.success)
+            status(d.thought.ifBlank { d.action.summary() })
+            val signature = d.action.summary() + "@" + UiTreeParser.signature(observation.elements)
+            repeats = if (signature == lastSignature) repeats + 1 else 0
+            lastSignature = signature
+            if (repeats >= 2) {
+                note = "Your last actions repeated without changing the screen. Try a different approach."
+                forceVision = true
+            }
+            if (repeats >= 5) return finish("I got stuck repeating the same step, so I stopped.", false)
+            val since = SystemClock.uptimeMillis()
+            val result = device.perform(d.action)
+            // Continue the moment the screen is quiet for 250 ms instead of sleeping a fixed time.
+            val changed = if (d.action is AgentAction.Wait) true else screen.awaitSettle(since)
+            history.addLast("${d.action.summary()} → $result" + if (!changed) " (screen unchanged)" else "")
+            while (history.size > HISTORY) history.removeFirst()
+            if (changed) forceVision = false
+        }
+        finish("I reached the step limit before finishing.", false)
     }
 
     private fun status(text: String, transient: Boolean = false) {
@@ -125,6 +187,7 @@ class AgentService : Service() {
     }
 
     private suspend fun finish(message: String, success: Boolean) {
+        Log.i("Joyride", "Finished (success=$success): $message")
         withContext(NonCancellable + Dispatchers.Main) {
             lastResult.value = message
             MainActivity.update(message)
@@ -189,6 +252,7 @@ class AgentService : Service() {
 
     override fun onDestroy() {
         router?.cancelled = true
+        watcher?.stop()
         removeOverlay()
         tts?.let { t -> scope.launch(NonCancellable) { delay(8000); t.shutdown() } }
         running.value = false
@@ -220,9 +284,11 @@ class AgentService : Service() {
         private const val NOTIFICATION = 7
         const val MAX_STEPS = 40
         private const val MAX_MS = 10 * 60_000L
-        private const val SETTLE_MS = 800L
+        private const val REQUEST_TIMEOUT_MS = 25_000
         private const val HISTORY = 12
 
+        /** True when this task's foreground service may record audio (Live mic). */
+        @Volatile var micForeground = false
         val running = MutableStateFlow(false)
         val current = MutableStateFlow<String?>(null)
         val lastResult = MutableStateFlow<String?>(null)

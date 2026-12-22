@@ -52,7 +52,7 @@ object UrlTransport : HttpTransport {
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-            connection.connectTimeout = minOf(timeoutMs, 15_000)
+            connection.connectTimeout = minOf(timeoutMs, 8_000)
             connection.readTimeout = timeoutMs
             connection.requestMethod = method
             headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
@@ -67,9 +67,12 @@ object UrlTransport : HttpTransport {
             val text = stream?.use { String(it.readNBytes(4 * 1024 * 1024), Charsets.UTF_8) }.orEmpty()
             val out = mutableMapOf<String, String>()
             connection.headerFields.forEach { (k, v) -> if (k != null && v.isNotEmpty()) out[k.lowercase(Locale.ROOT)] = v.first() }
+            // No disconnect(): closing the stream returns the socket to the keep-alive pool,
+            // which saves a TLS handshake (often 100-300 ms) on every agent step.
             return HttpResult(status, text, out)
-        } finally {
+        } catch (e: IOException) {
             connection.disconnect()
+            throw e
         }
     }
 }
@@ -78,11 +81,17 @@ object UrlTransport : HttpTransport {
 data class LlmReply(val tool: String?, val arguments: JSONObject?, val text: String?, val route: Route? = null)
 
 /** Per-request capability switches. The router downgrades them when a route rejects a feature. */
-data class Capabilities(val vision: Boolean, val tools: Boolean)
+data class Capabilities(val vision: Boolean, val tools: Boolean, val json: Boolean = false)
 
-data class ChatPrompt(val system: String, val userText: String, val imageJpegBase64: String?, val toolSchema: JSONArray)
+data class ChatPrompt(val system: String, val userText: String, val imageJpegBase64: String?, val toolSchema: JSONArray = JSONArray()) {
+    /** Fast loop: no tool schemas (fewer tokens), strict JSON object reply instead. */
+    val jsonOnly get() = toolSchema.length() == 0
+}
 
 class LlmClient(private val transport: HttpTransport = UrlTransport, private val timeoutMs: Int = 90_000) {
+    /** Per-request timeout. A slow provider is treated like a failed one so the router can move on. */
+    val timeout get() = timeoutMs
+
 
     fun headers(route: Route): Map<String, String> {
         val h = linkedMapOf("Content-Type" to "application/json", "Accept" to "application/json",
@@ -105,7 +114,8 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", prompt.system))
                 .put(JSONObject().put("role", "user").put("content", user)))
-        if (caps.tools) body.put("tools", prompt.toolSchema).put("tool_choice", "auto")
+        if (caps.tools && prompt.toolSchema.length() > 0) body.put("tools", prompt.toolSchema).put("tool_choice", "auto")
+        else if (caps.json) body.put("response_format", JSONObject().put("type", "json_object"))
         return body
     }
 
@@ -256,6 +266,8 @@ class LlmClient(private val transport: HttpTransport = UrlTransport, private val
                 status in 400..499 && caps.vision && has("image", "vision", "multimodal", "image_url",
                     "content must be a string", "does not support images", "modalit") ->
                     LlmFailure(FailureKind.NO_VISION, status, detail = "model can't read images")
+                status in 400..499 && caps.json && has("response_format", "json_object", "json mode", "json_mode", "json_schema") ->
+                    LlmFailure(FailureKind.NO_TOOLS, status, detail = "JSON mode unsupported")
                 status in 400..499 && caps.tools && has("tool", "function call", "function_call", "functions") ->
                     LlmFailure(FailureKind.NO_TOOLS, status, detail = "function calling unsupported")
                 status in 400..499 && has("context length", "context_length", "maximum context", "too long", "too large",

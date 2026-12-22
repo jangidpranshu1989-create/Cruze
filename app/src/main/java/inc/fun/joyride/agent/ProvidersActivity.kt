@@ -60,11 +60,72 @@ class ProvidersActivity : ComponentActivity() {
             setOnCheckedChangeListener { _, on -> store.speakResults = on }
             setPadding(0, dp(16), 0, 0)
         })
+        root.addView(text("Speed & modes", 17, ink, 600).apply { setPadding(0, dp(24), 0, dp(4)) })
+        root.addView(switch("Always Vision", "Attach a 512 px screenshot every step. Off = text-first: the UI node list only, " +
+            "with a screenshot just for web views, games and images (faster, cheaper).", store.alwaysVision) { store.alwaysVision = it })
+        liveSwitch = switch("Gemini Live Mode (Real-Time)", "", store.liveMode) { on ->
+            store.liveMode = on; if (on) store.liveBlockedUntil = 0; renderModes()
+        }
+        root.addView(liveSwitch)
+        micSwitch = switch("Live: talk with the microphone", "Stream your voice to Gemini Live and hear its replies.", store.liveMic) { on ->
+            store.liveMic = on
+            if (on && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 4)
+        }
+        root.addView(micSwitch)
+        liveModel = small("") { editLiveModel() }
+        root.addView(liveModel)
         root.addView(button("Done", false) { setResult(RESULT_OK); finish() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
         scroll.addView(root)
         setContentView(scroll)
         render()
         if (state == null && store.load().isEmpty()) pickPreset()
+    }
+
+    private lateinit var liveSwitch: View
+    private lateinit var micSwitch: View
+    private lateinit var liveModel: TextView
+
+    /** A switch with a muted explanation underneath. The subtitle view is tagged for updates. */
+    private fun switch(title: String, subtitle: String, checked: Boolean, changed: (Boolean) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, dp(12), 0, 0)
+        val sw = Switch(this@ProvidersActivity).apply {
+            text = title; setTextColor(ink); textSize = 15f; isChecked = checked; tag = "switch"
+            setOnCheckedChangeListener { _, on -> changed(on) }
+        }
+        addView(sw)
+        addView(text(subtitle, 13, muted).apply { tag = "subtitle"; visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE })
+    }
+
+    private fun renderModes() {
+        if (!::liveSwitch.isInitialized) return
+        val available = store.liveAvailable
+        val sw = liveSwitch.findViewWithTag<Switch>("switch")
+        sw.isEnabled = available
+        val sub = liveSwitch.findViewWithTag<TextView>("subtitle")
+        val blocked = store.liveBlockedUntil - System.currentTimeMillis()
+        sub.text = when {
+            !available -> "Add a Google Gemini provider with an API key to use real-time mode."
+            blocked > 0 && store.liveMode -> "Live limit reached. Using the fast loop for " + FallbackRouter.human(blocked) + "."
+            else -> "Streams the screen to Gemini over a WebSocket and lets it act through function calls. " +
+                "If Live hits a quota or rate limit, the task continues in the fast loop with your other providers."
+        }
+        sub.visibility = View.VISIBLE
+        val liveOn = available && store.liveMode
+        micSwitch.visibility = if (liveOn) View.VISIBLE else View.GONE
+        liveModel.visibility = if (liveOn) View.VISIBLE else View.GONE
+        liveModel.text = "Live model: " + store.liveModel + " (change)"
+    }
+
+    private fun editLiveModel() {
+        val input = field("Live model ID", store.liveModel)
+        AlertDialog.Builder(this).setTitle("Gemini Live model")
+            .setMessage("Default: ${GeminiLive.DEFAULT_MODEL}. Use any model that supports the Live API (BidiGenerateContent).")
+            .setView(FrameLayout(this).apply { setPadding(dp(20), 0, dp(20), 0); addView(input) })
+            .setPositiveButton("Save") { _, _ -> store.liveModel = input.text.toString(); renderModes() }
+            .setNeutralButton("Default") { _, _ -> store.liveModel = GeminiLive.DEFAULT_MODEL; renderModes() }
+            .setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun text(s: CharSequence, size: Int = 15, color: Int = ink, weight: Int = 400) = TextView(this).apply {
@@ -88,6 +149,7 @@ class ProvidersActivity : ComponentActivity() {
     }
 
     private fun render() {
+        renderModes()
         list.removeAllViews()
         val providers = store.load()
         if (providers.isEmpty()) list.addView(text("No providers yet. Free options: Google Gemini, Groq, OpenRouter, NVIDIA NIM.", 14, muted))
@@ -206,7 +268,7 @@ class ProvidersActivity : ComponentActivity() {
         lifecycleScope.launch {
             val lines = withContext(Dispatchers.IO) {
                 p.routes().map { route ->
-                    val prompt = ChatPrompt("Reply with the single word OK.", "Say OK.", null, AgentProtocol.tools)
+                    val prompt = ChatPrompt("Reply with the single word OK.", "Say OK.", null)
                     val outcome = runCatching { LlmClient(timeoutMs = 30_000).complete(route, prompt, Capabilities(false, false)) }
                     route.name + ": " + outcome.fold({ "works" }, { (it as? LlmFailure)?.message ?: it.javaClass.simpleName })
                 }

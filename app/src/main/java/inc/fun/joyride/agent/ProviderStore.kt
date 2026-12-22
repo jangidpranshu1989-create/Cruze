@@ -75,6 +75,34 @@ class ProviderStore(context: Context) {
         get() = prefs.getBoolean("speak", true)
         set(value) { prefs.edit().putBoolean("speak", value).apply() }
 
+    /** Attach a screenshot on every step, not only when the node tree is empty. */
+    var alwaysVision: Boolean
+        get() = prefs.getBoolean("alwaysVision", false)
+        set(value) { prefs.edit().putBoolean("alwaysVision", value).apply() }
+
+    /** Mode 2: run tasks over the Gemini Live WebSocket when a Gemini key is set. */
+    var liveMode: Boolean
+        get() = prefs.getBoolean("liveMode", false)
+        set(value) { prefs.edit().putBoolean("liveMode", value).apply() }
+
+    /** Stream the microphone to Gemini Live so the user can talk while it works. */
+    var liveMic: Boolean
+        get() = prefs.getBoolean("liveMic", false)
+        set(value) { prefs.edit().putBoolean("liveMic", value).apply() }
+
+    var liveModel: String
+        get() = prefs.getString("liveModel", null)?.ifBlank { null } ?: GeminiLive.DEFAULT_MODEL
+        set(value) { prefs.edit().putString("liveModel", value.trim()).apply() }
+
+    /** After a Live quota or rate limit, tasks go straight to the fast loop until this time. */
+    var liveBlockedUntil: Long
+        get() = prefs.getLong("liveBlockedUntil", 0)
+        set(value) { prefs.edit().putLong("liveBlockedUntil", value).apply() }
+
+    /** Enabled Gemini providers with a key, in priority order. Live mode needs one. */
+    fun geminiProviders(): List<ProviderConfig> = load().filter { it.enabled && it.preset == "gemini" && it.apiKeys.isNotEmpty() }
+    val liveAvailable get() = geminiProviders().isNotEmpty()
+
     var engine: String
         get() = prefs.getString("engine", "api") ?: "api"
         set(value) { prefs.edit().putString("engine", value).apply() }

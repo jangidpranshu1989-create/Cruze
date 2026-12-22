@@ -46,7 +46,12 @@ data class Observation(
     val elements: List<UiElement>,
     val jpegBase64: String?,
     val keyboardOpen: Boolean = false,
-)
+    /** Size of the attached screenshot, 0 when none. */
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0,
+) {
+    val tree get() = UiTreeParser.format(elements)
+}
 
 /** A validated action the device can run. */
 sealed class AgentAction {
@@ -76,21 +81,30 @@ data class Decision(val action: AgentAction, val thought: String)
 object AgentProtocol {
     val keys = listOf("back", "home", "recents", "notifications", "quick_settings", "enter")
 
+    /** Strict single-JSON-object reply. One action per turn keeps every round trip small and fast. */
     fun system(): String = """
-You are Joyride, an assistant that operates an Android phone for the user by calling exactly one tool per turn.
-Each turn you get the task, your recent actions and their results, the foreground app, a list of visible UI
-elements and (when available) a screenshot with numbered boxes that match the element ids.
+You are Joyride, an agent that operates an Android phone for the user, one action per turn.
+Each turn you get the task, your recent actions with results, the foreground app and a numbered list of
+on-screen UI nodes in the form [id] Role "label" at (x, y) {flags}. Coordinates are real screen pixels.
+A screenshot is attached only when the node list can't describe the screen (web views, games, images).
+
+Reply with ONLY one JSON object, no prose, no markdown:
+{"thought":"short reason","action":"tap|long_press|type|swipe|scroll|back|home|enter|open_app|wait|done","node_id":1,"x":540,"y":1200,"text":""}
+
+Fields:
+- node_id: id from the node list. Always prefer it; the node's center is tapped exactly.
+- x, y: screen pixels, only when no node fits (for example on a screenshot-only screen).
+- text: the text to type for "type"; the app name for "open_app"; the final answer for "done".
+- For "swipe" also give "x2","y2" (end point). For "scroll" give "direction": up|down|left|right.
+- For "type" set "submit": true to press Enter/Search/Send afterwards. It types into node_id, or the focused field.
+- "wait" pauses briefly for loading. "done" ends the task; put a short friendly answer in the user's language in text
+  and set "success": false if the task could not be completed.
 
 Rules:
-- Prefer element ids from the list. Use x,y screenshot coordinates only when no element fits.
-- To enter text, tap the field if needed, then call type_text. Set submit=true to press Enter/Search/Send.
-- Use open_app to launch an app by name instead of hunting for icons.
-- Scroll to reveal content that is not on screen. Use back to dismiss dialogs or keyboards.
-- Never type passwords, payment details or one-time codes, and never confirm purchases, payments, deletions or
-  messages to new recipients unless the task explicitly asks. If the user must decide, call finish and ask.
-- If the screen did not change after an action, try something different instead of repeating it.
-- When the task is done or impossible, call finish with a short, friendly answer for the user in their language.
-If you cannot call tools, reply with only one JSON object such as {"action":"tap","element":12,"thought":"..."}.
+- Use open_app to launch apps instead of hunting for icons. Scroll to find things that are not listed.
+- Never type passwords, payment details or one-time codes. Never confirm purchases, payments, deletions or messages
+  to new recipients unless the task explicitly asks. If the user must decide, use done and ask.
+- If the last action did not change the screen, try something different.
 """.trim()
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject()
@@ -133,21 +147,24 @@ If you cannot call tools, reply with only one JSON object such as {"action":"tap
     fun userPrompt(task: String, observation: Observation, history: List<String>, step: Int, maxSteps: Int, note: String?): String {
         val sb = StringBuilder()
         sb.append("Task: ").append(task).append('\n')
-        sb.append("Step ").append(step).append(" of ").append(maxSteps).append('\n')
+        sb.append("Step ").append(step).append('/').append(maxSteps).append('\n')
         if (history.isNotEmpty()) {
-            sb.append("Recent actions (oldest first):\n")
+            sb.append("Recent actions:\n")
             history.forEach { sb.append("- ").append(it).append('\n') }
         }
         if (note != null) sb.append("Note: ").append(note).append('\n')
-        sb.append("Foreground app: ").append(observation.appLabel).append(" (").append(observation.app).append(")\n")
+        sb.append("App: ").append(observation.appLabel).append(" (").append(observation.app).append(")\n")
         sb.append("Screen: ").append(observation.width).append('x').append(observation.height)
         if (observation.keyboardOpen) sb.append(", keyboard open")
         sb.append('\n')
-        if (observation.jpegBase64 == null) sb.append("No screenshot this turn. Rely on the element list.\n")
-        sb.append("Elements:\n")
-        if (observation.elements.isEmpty()) sb.append("(none readable)\n")
-        observation.elements.forEach { sb.append(it.describe()).append('\n') }
-        sb.append("Choose the next single action.")
+        if (observation.jpegBase64 != null) {
+            val f = observation.width.toDouble() / observation.imageWidth.coerceAtLeast(1)
+            sb.append("Screenshot attached at ").append(observation.imageWidth).append('x').append(observation.imageHeight)
+                .append(". Multiply screenshot pixels by ").append(String.format(Locale.ROOT, "%.3f", f))
+                .append(" to get screen x,y. Numbered boxes match node ids.\n")
+        }
+        sb.append("Nodes:\n").append(observation.tree).append('\n')
+        sb.append("Reply with the next action as one JSON object.")
         return sb.toString()
     }
 
@@ -185,11 +202,9 @@ If you cannot call tools, reply with only one JSON object such as {"action":"tap
     }
 
     private fun point(a: JSONObject, o: Observation): Triple<Int, Int, Int?>? {
-        val id = a.int("element", "element_id", "id", "index")
-        if (id != null) {
-            val e = o.elements.firstOrNull { it.id == id } ?: return null
-            return Triple(e.cx, e.cy, id)
-        }
+        val id = a.int("node_id", "element", "element_id", "node", "id", "index")
+        // node_id wins: its center is an exact target. Unknown ids fall back to raw x,y.
+        o.elements.firstOrNull { it.id == id }?.let { return Triple(it.cx, it.cy, it.id) }
         var x = a.int("x")
         var y = a.int("y")
         if (x == null || y == null) {
@@ -205,18 +220,19 @@ If you cannot call tools, reply with only one JSON object such as {"action":"tap
         "long_press", "longpress", "long_click" -> point(a, o)?.let { AgentAction.Tap(it.first, it.second, it.third, long = true) }
         "type_text", "type", "input_text", "set_text" -> {
             val text = a.optString("text").ifEmpty { a.optString("value") }
-            val element = a.int("element", "element_id", "id")
-            if (text.isEmpty() || text.length > 4000 || (element != null && o.elements.none { it.id == element })) null
-            else AgentAction.Type(text, element, a.optBoolean("clear", true), a.optBoolean("submit", a.optBoolean("enter", false)))
+            val element = a.int("node_id", "element", "element_id", "id")
+            if (text.isEmpty() || text.length > 4000) null
+            else AgentAction.Type(text, element?.takeIf { id -> o.elements.any { it.id == id } },
+                a.optBoolean("clear", true), a.optBoolean("submit", a.optBoolean("enter", false)))
         }
         "scroll" -> {
-            val direction = a.optString("direction", "down").lowercase(Locale.ROOT)
-            val element = a.int("element", "element_id", "id")
-            if (direction !in listOf("up", "down", "left", "right") || (element != null && o.elements.none { it.id == element })) null
-            else AgentAction.Scroll(direction, element)
+            val direction = a.optString("direction").ifBlank { a.optString("text") }.ifBlank { "down" }.lowercase(Locale.ROOT)
+            val element = a.int("node_id", "element", "element_id", "id")
+            if (direction !in listOf("up", "down", "left", "right")) null
+            else AgentAction.Scroll(direction, element?.takeIf { id -> o.elements.any { it.id == id } })
         }
         "swipe", "drag" -> {
-            val x1 = a.int("x1", "from_x", "start_x"); val y1 = a.int("y1", "from_y", "start_y")
+            val x1 = a.int("x1", "from_x", "start_x", "x"); val y1 = a.int("y1", "from_y", "start_y", "y")
             val x2 = a.int("x2", "to_x", "end_x"); val y2 = a.int("y2", "to_y", "end_y")
             if (x1 == null || y1 == null || x2 == null || y2 == null) null
             else AgentAction.Swipe(x1.coerceIn(0, o.width - 1), y1.coerceIn(0, o.height - 1),
@@ -229,7 +245,7 @@ If you cannot call tools, reply with only one JSON object such as {"action":"tap
             if (key in keys) AgentAction.Press(key) else null
         }
         "back", "home", "recents", "enter" -> AgentAction.Press(name)
-        "open_app", "launch", "launch_app", "open" -> a.optString("name").ifBlank { a.optString("app") }
+        "open_app", "launch", "launch_app", "open" -> a.optString("name").ifBlank { a.optString("app").ifBlank { a.optString("text") } }
             .takeIf { it.isNotBlank() }?.let { AgentAction.OpenApp(it.trim()) }
         "wait", "sleep" -> AgentAction.Wait(a.optDouble("seconds", 2.0).takeIf { !it.isNaN() }?.coerceIn(0.5, 10.0) ?: 2.0)
         "finish", "done", "answer", "complete", "stop" -> AgentAction.Finish(

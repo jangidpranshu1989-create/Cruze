@@ -36,22 +36,24 @@ import kotlin.math.roundToInt
 class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: suspend (Boolean) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val screen: Rect = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
-    /** Screenshot coordinates are this fraction of real pixels. */
-    private val scale = (TARGET_WIDTH.toFloat() / screen.width()).coerceAtMost(1f)
+    /** The screenshot is this fraction of real pixels. Node and action coordinates are always real pixels. */
+    private val shotScale = (SHOT_WIDTH.toFloat() / screen.width()).coerceAtMost(1f)
     private var nodes: Map<Int, AccessibilityNodeInfo> = emptyMap()
     var lastObservation: Observation? = null
         private set
 
     class Blocked(message: String) : Exception(message)
 
-    private fun toScreen(v: Int) = (v / scale).roundToInt()
-    private fun toShot(v: Int) = (v * scale).roundToInt()
+    private fun toScreen(v: Int) = v
+    private fun toShot(v: Int) = (v * shotScale).roundToInt()
 
     fun checkAllowed() {
         if (ax.getSystemService(KeyguardManager::class.java)!!.isKeyguardLocked) throw Blocked("The phone is locked. Unlock it and try again.")
     }
 
-    suspend fun observe(withScreenshot: Boolean): Observation {
+    enum class Vision { NEVER, AUTO, ALWAYS }
+
+    suspend fun observe(withScreenshot: Vision): Observation {
         checkAllowed()
         val windows = ax.windows.filter { it.displayId == Display.DEFAULT_DISPLAY }
         val focused = windows.firstOrNull { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -60,48 +62,32 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
         val pkg = root?.packageName?.toString() ?: ax.rootInActiveWindow?.packageName?.toString() ?: "unknown"
         if (pkg in blockedPackages) throw Blocked("Joyride doesn't operate permission or install screens. Please finish this step yourself.")
         val keyboard = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        val elements = mutableListOf<UiElement>()
-        val map = mutableMapOf<Int, AccessibilityNodeInfo>()
+        val walk = UiTreeParser.Walk(screen)
         // Top-most windows first so dialogs and the keyboard are described before what they cover.
         for (window in windows.sortedByDescending { it.layer }) {
             if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
             if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
             val r = window.root ?: continue
             if (r.packageName?.toString() == ax.packageName) continue
-            collect(r, elements, map, 0)
-            if (elements.size >= MAX_ELEMENTS) break
+            UiTreeParser.walk(r, walk)
+            if (walk.full) break
         }
-        nodes = map
+        val elements = walk.nodes
+        nodes = walk.map
         val label = runCatching {
             val pm = ax.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
-        val image = if (withScreenshot) screenshot(elements) else null
-        return Observation(pkg, label, toShot(screen.width()), toShot(screen.height()), elements, image, keyboard)
-            .also { lastObservation = it }
-    }
-
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<UiElement>, map: MutableMap<Int, AccessibilityNodeInfo>, depth: Int) {
-        if (out.size >= MAX_ELEMENTS || depth > 40 || !node.isVisibleToUser) return
-        val bounds = Rect().also(node::getBoundsInScreen)
-        if (!bounds.intersect(screen) || bounds.width() < 2 || bounds.height() < 2) return
-        val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString(), node.hintText?.toString()
-            .takeIf { node.text.isNullOrEmpty() }, node.stateDescription?.toString())
-            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" · ")
-        val password = node.isPassword || SkydiveEditor.sensitive(node.inputType)
-        val interesting = node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable ||
-            node.isCheckable || text.isNotEmpty()
-        if (interesting) {
-            val id = out.size + 1
-            val role = node.className?.toString()?.substringAfterLast('.')?.ifBlank { "View" } ?: "View"
-            out.add(UiElement(id, role, if (password) "(password field)" else text,
-                toShot(bounds.left), toShot(bounds.top), toShot(bounds.right), toShot(bounds.bottom),
-                clickable = node.isClickable || node.isLongClickable, editable = node.isEditable && !password,
-                scrollable = node.isScrollable, checked = if (node.isCheckable) node.isChecked else null,
-                selected = node.isSelected, focused = node.isFocused, enabled = node.isEnabled))
-            map[id] = node
+        val vision = when (withScreenshot) {
+            Vision.NEVER -> false
+            Vision.ALWAYS -> true
+            // Text-first: only pay for an image when the tree can't describe the screen.
+            Vision.AUTO -> UiTreeParser.actionable(elements) == 0
         }
-        for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it, out, map, depth + 1) }
+        val image = if (vision) screenshot(elements) else null
+        return Observation(pkg, label, screen.width(), screen.height(), elements, image, keyboard,
+            imageWidth = if (image != null) toShot(screen.width()) else 0, imageHeight = if (image != null) toShot(screen.height()) else 0)
+            .also { lastObservation = it }
     }
 
     private suspend fun screenshot(elements: List<UiElement>): String? {
@@ -136,7 +122,7 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
         if (scaled !== bitmap) bitmap.recycle()
         mark(scaled, elements)
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, SHOT_QUALITY, out)
         scaled.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
@@ -144,18 +130,20 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
     /** Set-of-marks: number each actionable element so vision models can answer with an id. */
     private fun mark(bitmap: Bitmap, elements: List<UiElement>) {
         val canvas = Canvas(bitmap)
-        val box = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2f; isAntiAlias = true }
+        canvas.scale(shotScale, shotScale)
+        val box = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2f / shotScale; isAntiAlias = true }
         val tag = Paint().apply { style = Paint.Style.FILL }
-        val text = Paint().apply { color = Color.WHITE; textSize = 15f; isAntiAlias = true; isFakeBoldText = true }
+        val text = Paint().apply { color = Color.WHITE; textSize = 15f / shotScale; isAntiAlias = true; isFakeBoldText = true }
         for (e in elements) {
             if (!e.clickable && !e.editable && !e.scrollable) continue
             val color = colors[e.id % colors.size]
             box.color = color; tag.color = color
             canvas.drawRect(e.left.toFloat(), e.top.toFloat(), e.right.toFloat(), e.bottom.toFloat(), box)
             val label = e.id.toString()
-            val tw = text.measureText(label) + 6
-            canvas.drawRect(e.left.toFloat(), e.top.toFloat(), e.left + tw, e.top + 18f, tag)
-            canvas.drawText(label, e.left + 3f, e.top + 15f, text)
+            val u = 1f / shotScale
+            val tw = text.measureText(label) + 6 * u
+            canvas.drawRect(e.left.toFloat(), e.top.toFloat(), e.left + tw, e.top + 18f * u, tag)
+            canvas.drawText(label, e.left + 3f * u, e.top + 15f * u, text)
         }
     }
 
@@ -319,8 +307,9 @@ class DeviceControl(private val ax: SkydiveWindows, private val hideOverlay: sus
     }
 
     companion object {
-        const val TARGET_WIDTH = 720
-        const val MAX_ELEMENTS = 150
+        /** Max screenshot width and JPEG quality: small enough for fast uploads, sharp enough to read. */
+        const val SHOT_WIDTH = 512
+        const val SHOT_QUALITY = 60
         val blockedPackages = setOf("com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.android.packageinstaller", "com.google.android.packageinstaller")
         private val colors = intArrayOf(0xffe53935.toInt(), 0xff1e88e5.toInt(), 0xff43a047.toInt(), 0xfffb8c00.toInt(),

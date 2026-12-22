@@ -65,26 +65,33 @@ class FallbackRouter(
 
     /** Tries one route, downgrading capabilities when the route rejects them. Returns null to move on. */
     private fun attempt(route: Route, prompt: ChatPrompt, validate: (LlmReply) -> Boolean): LlmReply? {
-        var caps = learned[route.id] ?: Capabilities(route.provider.vision && prompt.imageJpegBase64 != null, route.provider.tools)
+        val base = learned[route.id] ?: Capabilities(route.provider.vision, route.provider.tools, json = true)
+        // Each request gets only what it needs: no image if none was captured, and either tools or JSON mode.
+        var caps = base.copy(vision = base.vision && prompt.imageJpegBase64 != null,
+            tools = base.tools && !prompt.jsonOnly, json = base.json && prompt.jsonOnly)
         var invalid = 0
         repeat(4) {
             if (cancelled) return null
             try {
                 val reply = client.complete(route, prompt, caps)
                 if (validate(reply)) {
-                    learned[route.id] = caps
+                    learn(route, caps, prompt)
                     return reply
                 }
                 throw LlmFailure(FailureKind.INVALID_OUTPUT, detail = "unusable action")
             } catch (failure: LlmFailure) {
                 when (failure.kind) {
                     FailureKind.NO_VISION -> if (caps.vision) {
-                        caps = caps.copy(vision = false); learned[route.id] = caps
+                        caps = caps.copy(vision = false); learn(route, caps, prompt)
                         events(route.name + " can't read images, using screen text")
                         return@repeat
                     }
                     FailureKind.NO_TOOLS -> if (caps.tools) {
-                        caps = caps.copy(tools = false); learned[route.id] = caps
+                        caps = caps.copy(tools = false); learn(route, caps, prompt)
+                        return@repeat
+                    } else if (caps.json) {
+                        // Endpoint rejected response_format; the prompt still asks for JSON.
+                        caps = caps.copy(json = false); learn(route, caps, prompt)
                         return@repeat
                     }
                     FailureKind.CONTEXT -> if (caps.vision) {
@@ -104,6 +111,15 @@ class FallbackRouter(
         }
         penalise(route, LlmFailure(FailureKind.BAD_REQUEST, detail = "gave up"))
         return null
+    }
+
+    /** Remembers downgrades only, never upgrades a feature this prompt didn't use. */
+    private fun learn(route: Route, caps: Capabilities, prompt: ChatPrompt) {
+        val prev = learned[route.id] ?: Capabilities(route.provider.vision, route.provider.tools, json = true)
+        learned[route.id] = Capabilities(
+            vision = if (prompt.imageJpegBase64 != null) caps.vision else prev.vision,
+            tools = if (!prompt.jsonOnly) caps.tools else prev.tools,
+            json = if (prompt.jsonOnly) caps.json else prev.json)
     }
 
     private fun penalise(route: Route, failure: LlmFailure) {

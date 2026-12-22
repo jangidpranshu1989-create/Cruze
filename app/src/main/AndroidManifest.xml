@@ -43,7 +43,7 @@
         <activity android:name=".agent.ProvidersActivity" android:exported="false"
             android:label="@string/ai_providers" android:windowSoftInputMode="adjustResize"/>
         <service android:name=".agent.AgentService" android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a phone task the user requested, using the AI provider they configured."/>
         </service>

@@ -8,7 +8,7 @@ import org.json.JSONArray
 
 /**
  * Debug-only test hook: `adb shell am broadcast -a inc.fun.joyride.debug.PROVIDERS --es json '[...]'`
- * replaces the provider list; `--es task "..."` starts a task. Guarded by the DUMP permission (adb shell only).
+ * replaces the provider list; `--ez live true` / `--ez vision true` toggle modes; `--es task "..."` starts a task. Guarded by the DUMP permission (adb shell only).
  */
 class DebugProviders : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -20,6 +20,10 @@ class DebugProviders : BroadcastReceiver() {
             store.engine = "api"
             Log.i("Joyride", "Debug: saved ${array.length()} providers, ${store.routes().size} routes")
         }
+        if (intent.hasExtra("live")) { store.liveMode = intent.getBooleanExtra("live", false); store.liveBlockedUntil = 0 }
+        if (intent.hasExtra("vision")) store.alwaysVision = intent.getBooleanExtra("vision", false)
+        intent.getStringExtra("liveModel")?.let { store.liveModel = it }
+        Log.i("Joyride", "Debug: live=${store.liveMode} available=${store.liveAvailable} alwaysVision=${store.alwaysVision}")
         intent.getStringExtra("task")?.let { AgentService.start(context, it) }
     }
 }
