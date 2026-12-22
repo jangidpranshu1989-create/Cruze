@@ -27,6 +27,16 @@ Tell Cruze what you want done. It reads the screen, then taps, scrolls and types
   <img src="docs/screenshots/controls.png" width="23%" alt="Cruze Controls accessibility service">
 </p>
 
+<details>
+<summary><b>Onboarding screens</b></summary>
+<p align="center">
+  <img src="docs/screenshots/unwrap.png" width="23%" alt="Unwrap animation">
+  <img src="docs/screenshots/welcome.png" width="23%" alt="Meet Joy">
+  <img src="docs/screenshots/byok.png" width="23%" alt="Bring your own AI">
+  <img src="docs/screenshots/apps.png" width="23%" alt="Works with any app">
+</p>
+</details>
+
 ## Table of contents
 
 - [Why Cruze](#why-cruze)
